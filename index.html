@@ -3,29 +3,35 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Photograph an animal or a piece of litter in Al Dhafra. Litter close to recent wildlife gets cleaned first.">
 <title>Dhafra Watch</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
 <style>
-:root{--ink:#17231f;--mute:#5a6863;--line:#d9ddd6;--bg:#f6f5f0;--card:#fff;--animal:#0b6b57;--litter:#b5401a}
+:root{--ink:#17231f;--mute:#56635e;--line:#d9ddd6;--bg:#f6f5f0;--card:#fff;--animal:#0b6b57;--litter:#b5401a;--done:#5b6b8c}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,"Segoe UI",sans-serif}
-main{max-width:760px;margin:0 auto;padding:16px}
-h1{font-size:26px;margin:0}h2{font-size:18px;margin:24px 0 8px}
+main{max-width:760px;margin:0 auto;padding:16px 16px 48px}
+h1{font-size:26px;margin:0}h2{font-size:19px;margin:28px 0 8px}
 p{margin:4px 0 12px}.mute{color:var(--mute);font-size:14px}
-#map{height:380px;border:1px solid var(--line);border-radius:6px;background:#e8e6dc}
-form{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:16px}
-label,legend{font-weight:600;display:block;margin:0 0 4px}fieldset{border:0;padding:0;margin:0 0 12px}
+#map{height:min(60vh,420px);border:1px solid var(--line);border-radius:6px;background:#e8e6dc}
+form,.item{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:16px}
+form label,.lab{font-weight:600;display:block;margin:0 0 4px}fieldset{border:0;padding:0;margin:0 0 12px}
 .pick{display:flex;gap:8px}.pick label{flex:1;border:2px solid var(--line);border-radius:6px;padding:12px;text-align:center;cursor:pointer}
-.pick input{margin-right:6px}.pick label:has(input:checked){border-color:var(--ink)}
-input[type=file],select,button{font:inherit;width:100%;min-height:44px;margin-bottom:12px}
-select{padding:8px;border:1px solid var(--mute);border-radius:6px;background:#fff}
-button{border:1px solid var(--ink);border-radius:6px;background:#fff;color:var(--ink);cursor:pointer}
+.pick label:has(input:checked){border-color:var(--ink)}
+input[type=file],input[type=text],select,button{font:inherit;min-height:44px}
+form input:not([type=radio]),form select,form button{width:100%;margin-bottom:12px}
+input[type=text],select{padding:8px;border:1px solid var(--mute);border-radius:6px;background:#fff}
+button,.btn{border:1px solid var(--ink);border-radius:6px;background:#fff;color:var(--ink);cursor:pointer;padding:8px 12px}
 button.main{background:var(--ink);color:#fff;font-weight:600;margin:0}
-:focus-visible{outline:3px solid #1f6feb;outline-offset:2px}
-ol{list-style:none;margin:0;padding:0}ol li{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:12px;margin-bottom:8px}
+.btn{display:inline-flex;align-items:center;min-height:44px}.btn:focus-within,:focus-visible{outline:3px solid #1f6feb;outline-offset:2px}
+.btn input{position:absolute;width:1px;min-height:0;height:1px;opacity:0}
+ol{list-style:none;margin:0;padding:0}.item{display:flex;gap:12px;margin-bottom:8px;padding:12px}
+.item>div{flex:1;min-width:0}.pics{display:flex;gap:4px;flex:none!important}.pics img{width:72px;height:72px;object-fit:cover;border-radius:4px}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .key{display:inline-block;width:12px;height:12px;border-radius:50%;margin:0 4px 0 12px}.key:first-child{margin-left:0}
-.tag{font-size:13px;border:1px solid var(--litter);color:var(--litter);border-radius:4px;padding:0 6px}
-#msg{font-weight:600;min-height:24px}[hidden]{display:none}
+.tag{font-size:13px;border:1px solid var(--litter);color:var(--litter);border-radius:4px;padding:0 6px}.tag.ok{border-color:var(--animal);color:var(--animal)}
+table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line)}th,td{text-align:left;padding:8px 12px;border-top:1px solid var(--line)}td+td,th+th{text-align:right}
+#msg{font-weight:600;min-height:24px;margin:12px 0 0}[hidden]{display:none!important}
 </style>
 </head>
 <body>
@@ -34,17 +40,19 @@ ol{list-style:none;margin:0;padding:0}ol li{background:var(--card);border:1px so
 <p>Photograph an animal or a piece of litter. Litter close to recent wildlife gets cleaned first.</p>
 
 <div id="map" role="region" aria-label="Map of wildlife sightings and litter in Al Dhafra"></div>
-<p class="mute"><span class="key" style="background:var(--animal)"></span>Wildlife from iNaturalist<span class="key" style="background:var(--litter)"></span>Litter<br><span id="count">Loading wildlife sightings…</span></p>
+<p class="mute"><span class="key" style="background:var(--animal)"></span>Wildlife<span class="key" style="background:var(--litter)"></span>Litter<span class="key" style="background:var(--done)"></span>Cleaned<br><span id="count">Loading wildlife sightings…</span></p>
 
 <h2>Report something</h2>
 <form id="f">
-<fieldset class="pick"><legend hidden>What did you see?</legend>
-<label><input type="radio" name="kind" value="litter" checked>Litter</label>
-<label><input type="radio" name="kind" value="animal">Animal</label></fieldset>
-<label for="photo">Photo</label><input id="photo" type="file" accept="image/*" capture="environment">
+<label for="name">Your name or nickname</label><input id="name" type="text" maxlength="30" autocomplete="nickname">
+<div class="lab" id="kindLab">What did you see?</div>
+<fieldset class="pick" aria-labelledby="kindLab">
+<label><input type="radio" name="kind" value="litter" checked> Litter</label>
+<label><input type="radio" name="kind" value="animal"> Animal</label></fieldset>
+<label for="photo">Photo</label><input id="photo" type="file" accept="image/*">
 <div id="litterOnly"><label for="type">What kind?</label>
-<select id="type"><option>Plastic</option><option>Fishing net or line</option><option>Cans or metal</option><option>Glass</option><option>Charcoal or food</option><option>Other</option></select></div>
-<label>Where?</label>
+<select id="type"><option>Plastic</option><option>Fishing net or line</option><option>Cans or metal</option><option>Glass</option><option>Charcoal or food</option><option>Other litter</option></select></div>
+<div class="lab">Where?</div>
 <button type="button" id="gps">Use my location</button>
 <p class="mute" id="where">Or tap the map to place the pin.</p>
 <button class="main">Save report</button>
@@ -56,63 +64,112 @@ ol{list-style:none;margin:0;padding:0}ol li{background:var(--card);border:1px so
 <ol id="rank"></ol>
 <button id="csv">Download the list (CSV)</button>
 
-<p class="mute">Early demo. Litter marked "sample" is made up to show the ranking. Reports you add stay on this device. Sightings with a hidden location on iNaturalist are shown on the map count but never used for ranking, because their positions are shifted to protect the animals. Wildlife data: iNaturalist contributors.</p>
+<div id="doneWrap" hidden><h2>Cleaned</h2><ol id="done"></ol></div>
+<div id="seenWrap" hidden><h2>Animals reported here</h2><ol id="seen"></ol></div>
+
+<h2>Points</h2>
+<p class="mute">5 points when someone else confirms your report. 20 points for cleaning a spot and adding an after photo. No points for cleaning litter you reported yourself.</p>
+<div id="board"></div>
+
+<h2>About this demo</h2>
+<p class="mute">Litter marked "sample" is made up to show the ranking. Reports, photos and points stay on this device for now. iNaturalist shifts the position of some sensitive species to protect them, so those sightings are counted above but never used for ranking. Keep your distance from animals and nests.</p>
+<p class="mute">Wildlife data: iNaturalist contributors. <a href="https://github.com/parkar4308-cell/dhafra-watch">Code and plan on GitHub</a></p>
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="rank.js"></script>
+<script src="points.js"></script>
 <script>
-const $=id=>document.getElementById(id), KEY='dhafra-watch';
+const $=id=>document.getElementById(id), KEY='dhafra-watch-2';
+const COLOR={animal:'#0b6b57',litter:'#b5401a',done:'#5b6b8c'};
 // Made-up litter points, only here so the ranking can be seen before real reports exist.
-const SAMPLE=[
- {type:'Fishing net or line',lat:24.290,lng:52.600,sample:true},
- {type:'Plastic',lat:24.150,lng:53.480,sample:true},
- {type:'Charcoal or food',lat:23.130,lng:53.780,sample:true},
- {type:'Cans or metal',lat:22.990,lng:53.780,sample:true}];
-let mine=[];try{mine=JSON.parse(localStorage.getItem(KEY))||[]}catch(e){}
-let animals=[],pin=null,pinMark=null;
+const SAMPLE=[['Fishing net or line',24.290,52.600],['Plastic',24.150,53.480],['Charcoal or food',23.130,53.780],['Cans or metal',22.990,53.780]]
+ .map(([type,lat,lng],i)=>({id:'sample'+i,kind:'litter',type,lat,lng,by:'sample',sample:true}));
+let reports=SAMPLE;try{reports=JSON.parse(localStorage.getItem(KEY))||SAMPLE}catch(e){}
+let animals=[],pin=null,pinMark=null,ranked=[];
+
+function save(next){
+ try{localStorage.setItem(KEY,JSON.stringify(next))}catch(e){say('This device is out of space for photos, so that was not saved.');return false}
+ reports=next;draw();return true}
+const say=(...nodes)=>$('msg').replaceChildren(...nodes);
+const el=(tag,props={},...kids)=>{const n=Object.assign(document.createElement(tag),props);n.append(...kids);return n};
 
 const map=L.map('map').setView([23.7,52.9],8);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'&copy; OpenStreetMap contributors'}).addTo(map);
-const wild=L.layerGroup().addTo(map), trash=L.layerGroup().addTo(map);
+const wild=L.layerGroup().addTo(map), marks=L.layerGroup().addTo(map);
 const dot=(p,color,r)=>L.circleMarker([p.lat,p.lng],{radius:r,color:'#fff',weight:1,fillColor:color,fillOpacity:.9});
-const text=s=>{const d=document.createElement('div');d.textContent=s;return d};
+const popup=s=>el('div',{textContent:s});
 
 function setPin(lat,lng){pin={lat:+lat.toFixed(5),lng:+lng.toFixed(5)};
  if(pinMark)pinMark.remove();pinMark=L.marker([lat,lng],{draggable:true,alt:'Report location'}).addTo(map);
  pinMark.on('dragend',()=>{const p=pinMark.getLatLng();pin={lat:+p.lat.toFixed(5),lng:+p.lng.toFixed(5)}});
  $('where').textContent='Pin placed. Drag it if it is wrong.'}
 map.on('click',e=>setPin(e.latlng.lat,e.latlng.lng));
-$('gps').onclick=()=>navigator.geolocation?navigator.geolocation.getCurrentPosition(
- p=>{setPin(p.coords.latitude,p.coords.longitude);map.setView([pin.lat,pin.lng],13)},
- ()=>$('where').textContent='Could not get your location. Tap the map instead.',{timeout:10000}):$('where').textContent='Tap the map instead.';
-document.querySelectorAll('[name=kind]').forEach(r=>r.onchange=()=>$('litterOnly').hidden=r.value==='animal'&&r.checked);
+$('gps').onclick=()=>{const no=()=>$('where').textContent='Could not get your location. Tap the map instead.';
+ if(!navigator.geolocation)return no();$('where').textContent='Finding you…';
+ navigator.geolocation.getCurrentPosition(p=>{setPin(p.coords.latitude,p.coords.longitude);map.setView([pin.lat,pin.lng],13)},no,{timeout:10000})};
+const kind=()=>document.querySelector('[name=kind]:checked').value;
+document.querySelectorAll('[name=kind]').forEach(r=>r.onchange=()=>$('litterOnly').hidden=kind()==='animal');
 
-$('f').onsubmit=e=>{e.preventDefault();
- const kind=document.querySelector('[name=kind]:checked').value;
- if(!$('photo').files.length){$('msg').textContent='Add a photo first.';return}
- if(!pin){$('msg').textContent='Place the pin first.';return}
- if(kind==='animal'){$('msg').replaceChildren('Post it to iNaturalist, where people will name the animal: ',
-  Object.assign(document.createElement('a'),{href:'https://www.inaturalist.org/observations/upload',target:'_blank',rel:'noopener',textContent:'open iNaturalist'}));return}
- mine.push({type:$('type').value,lat:pin.lat,lng:pin.lng,at:new Date().toISOString()});
- try{localStorage.setItem(KEY,JSON.stringify(mine))}catch(e){}
- $('photo').value='';$('msg').textContent='Saved. See where it landed in the list below.';draw()};
+// Redrawing on a canvas shrinks the photo and drops the location data stored inside it.
+function shrink(file){return new Promise((ok,no)=>{const img=new Image(),url=URL.createObjectURL(file);
+ img.onload=()=>{const s=Math.min(1,480/Math.max(img.width,img.height)),c=el('canvas',{width:Math.max(1,img.width*s),height:Math.max(1,img.height*s)});
+  c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(url);ok(c.toDataURL('image/jpeg',.7))};
+ img.onerror=()=>{URL.revokeObjectURL(url);no(new Error('That file could not be read as a photo.'))};img.src=url})}
 
-let ranked=[];
+$('f').onsubmit=async e=>{e.preventDefault();
+ const by=$('name').value.trim(),file=$('photo').files[0],k=kind();
+ if(!by)return say('Add a name or nickname first.');
+ if(!file)return say('Add a photo first.');
+ if(!pin)return say('Place the pin first.');
+ let photo;try{photo=await shrink(file)}catch(err){return say(err.message)}
+ const r={id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),kind:k,type:k==='litter'?$('type').value:'Animal',...pin,at:new Date().toISOString(),by,photo};
+ if(!save([...reports,r]))return;
+ $('photo').value='';pin=null;pinMark?.remove();$('where').textContent='Or tap the map to place the pin.';
+ if(k==='animal')say('Saved here. To help researchers, also ',el('a',{href:'https://www.inaturalist.org/observations/upload',target:'_blank',rel:'noopener',textContent:'post it to iNaturalist'}),', where people will name the animal.');
+ else say('Saved. It is now number '+(ranked.findIndex(x=>x.id===r.id)+1)+' on the cleaning list.')};
+
+function act(res){if(!res.ok)return say(res.message),$('msg').scrollIntoView({block:'center'});
+ if(save(reports.map(r=>r.id===res.report.id?res.report:r)))say(res.message)}
+const who=job=>(prompt('Your name or nickname, to '+job+':',$('name').value)||'').trim();
+
+function card(r,title,line,acts=true){
+ const tags=[];if(r.sample)tags.push(el('span',{className:'tag',textContent:'sample'}),' ');
+ if(r.confirmedBy)tags.push(el('span',{className:'tag ok',textContent:'confirmed'}));
+ const body=el('div',{},el('strong',{textContent:title+' '}),...tags,el('div',{textContent:line}));
+ if(!r.sample)body.append(el('div',{className:'mute',textContent:'Reported by '+r.by+(r.cleanedBy?', cleaned by '+r.cleanedBy:'')}));
+ if(acts&&!r.cleanedBy){const a=el('div',{className:'acts'});
+  if(!r.sample&&!r.confirmedBy)a.append(el('button',{type:'button',textContent:'I saw it too',onclick:()=>{const n=who('confirm this');if(n)act(addConfirm(r,n))}}));
+  if(r.kind==='litter'){const inp=el('input',{type:'file',accept:'image/*'});
+   inp.onchange=async()=>{if(!inp.files[0])return;const n=who('mark this as cleaned');if(!n)return;
+    try{act(addClean(r,n,await shrink(inp.files[0]),new Date().toISOString()))}catch(err){say(err.message)}};
+   a.append(el('label',{className:'btn'},'Cleaned it: add after photo',inp))}
+  if(a.children.length)body.append(a)}
+ const li=el('li',{className:'item'}),pics=[[r.photo,'Before'],[r.afterPhoto,'After cleaning']].filter(p=>p[0]);
+ if(pics.length)li.append(el('div',{className:'pics'},...pics.map(([src,alt])=>el('img',{src,alt:alt+' photo of '+r.type}))));
+ li.append(body);return li}
+
 function draw(){
- trash.clearLayers();ranked=rankLitter([...SAMPLE,...mine],animals);
+ marks.clearLayers();
+ ranked=rankLitter(reports.filter(r=>r.kind==='litter'&&!r.cleanedBy),animals);
+ const done=reports.filter(r=>r.cleanedBy),seen=reports.filter(r=>r.kind==='animal');
  $('rank').replaceChildren(...ranked.map((r,i)=>{
-  dot(r,'#b5401a',8).bindPopup(text(`#${i+1} ${r.type}`)).addTo(trash);
-  const li=document.createElement('li'),b=document.createElement('strong'),p=document.createElement('div');
-  b.textContent=`${i+1}. ${r.type} `;li.append(b);
-  if(r.sample){const t=document.createElement('span');t.className='tag';t.textContent='sample';li.append(t)}
-  p.textContent=r.near?`${r.near} sighting${r.near>1?'s':''} within 5 km. Nearest: ${r.nearest.name}, ${r.km.toFixed(1)} km away.`:'No recent sightings within 5 km.';
-  li.append(p);return li}))}
+  dot(r,COLOR.litter,9).bindPopup(popup(`#${i+1} ${r.type}`)).addTo(marks);
+  const full=reports.find(x=>x.id===r.id);
+  return card(full,`${i+1}. ${r.type}`,r.near?`${r.near} sighting${r.near>1?'s':''} within 5 km. Nearest: ${r.nearest.name}, ${r.km.toFixed(1)} km away.`:'No recent sightings within 5 km.')}));
+ done.forEach(r=>dot(r,COLOR.done,9).bindPopup(popup('Cleaned: '+r.type)).addTo(marks));
+ seen.forEach(r=>dot(r,COLOR.animal,9).bindPopup(popup('Animal reported by '+r.by)).addTo(marks));
+ $('doneWrap').hidden=!done.length;$('done').replaceChildren(...done.map(r=>card(r,r.type,'',false)));
+ $('seenWrap').hidden=!seen.length;$('seen').replaceChildren(...seen.map(r=>card(r,'Animal','Not named yet. iNaturalist users can identify it.')));
+ const b=scoreboard(reports);
+ $('board').replaceChildren(b.length?el('table',{},el('tr',{},el('th',{textContent:'Name'}),el('th',{textContent:'Confirmed'}),el('th',{textContent:'Cleaned'}),el('th',{textContent:'Points'})),
+  ...b.map(x=>el('tr',{},...[x.name,x.confirmed,x.cleaned,x.points].map(v=>el('td',{textContent:v}))))):el('p',{textContent:'No points yet. Report something or clean a spot.'}))}
+
 $('csv').onclick=()=>{
- const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
- const rows=[['rank','type','lat','lng','sightings_5km','nearest','nearest_km','sample'],...ranked.map((r,i)=>[i+1,r.type,r.lat,r.lng,r.near,r.nearest?.name,r.km?.toFixed(2),!!r.sample])];
- const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([rows.map(r=>r.map(q).join(',')).join('\n')],{type:'text/csv'}));
- a.download='clean-here-first.csv';a.click();URL.revokeObjectURL(a.href)};
+ // A leading quote stops spreadsheets running a typed name as a formula.
+ const q=v=>{let s=String(v??'');if(/^[=+\-@]/.test(s)&&isNaN(s))s="'"+s;return'"'+s.replace(/"/g,'""')+'"'};
+ const rows=[['rank','type','lat','lng','sightings_5km','nearest','nearest_km','confirmed','sample'],...ranked.map((r,i)=>[i+1,r.type,r.lat,r.lng,r.near,r.nearest?.name,r.km?.toFixed(2),!!r.confirmedBy,!!r.sample])];
+ const a=el('a',{href:URL.createObjectURL(new Blob([rows.map(r=>r.map(q).join(',')).join('\n')],{type:'text/csv'})),download:'clean-here-first.csv'});a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};
 
 async function load(){
  const since=new Date(Date.now()-365*864e5).toISOString().slice(0,10);
@@ -124,8 +181,8 @@ async function load(){
   const all=data.results.filter(o=>o.location).map(o=>{const [lat,lng]=o.location.split(',').map(Number);
    return{id:o.id,lat,lng,on:o.observed_on,hidden:!!o.obscured,name:o.taxon?.preferred_common_name||o.taxon?.name||'Unnamed animal'}});
   animals=all.filter(a=>!a.hidden);
-  animals.forEach(a=>dot(a,'#0b6b57',5).bindPopup(text(`${a.name}, ${a.on}`)).addTo(wild));
-  $('count').textContent=`${animals.length} mammal, bird and reptile sightings from the past 12 months, plus ${all.length-animals.length} with a hidden location.`+(data.total_results>data.results.length?` Showing the newest ${data.results.length} of ${data.total_results}.`:'');
+  animals.forEach(a=>dot(a,COLOR.animal,5).bindPopup(popup(`${a.name}, ${a.on}`)).addTo(wild));
+  $('count').textContent=`${animals.length} mammal, bird and reptile sightings from iNaturalist in the past 12 months, plus ${all.length-animals.length} with a hidden location.`+(data.total_results>data.results.length?` Showing the newest ${data.results.length} of ${data.total_results}.`:'');
  }catch(e){$('count').textContent='Could not load iNaturalist sightings. Check your connection and reload.'}
  draw()}
 draw();load();

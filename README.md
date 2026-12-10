@@ -2,6 +2,8 @@
 
 Tatweer Hackathon Edition 2, Track 1: Environment. Team: import Innovation.
 
+Live demo: https://parkar4308-cell.github.io/dhafra-watch/
+
 **Photograph an animal or a piece of litter. Litter close to recent wildlife gets cleaned first.**
 
 ## The problem
@@ -19,20 +21,30 @@ Litter left at Al Dhafra's beaches and desert camps can harm the animals living 
 ## What works in this first demo
 
 - Loads real mammal, bird and reptile sightings for the Al Dhafra area from the public iNaturalist API.
-- Adds a litter report with a photo check, a type and a map pin.
+- Adds a litter report with a photo, a type and a map pin.
+- Keeps the photo with the report. The photo is shrunk on the phone first, and the location data inside it is removed. The map pin is still saved with the report.
+- Lets another person confirm a report, and lets someone mark a spot as cleaned with an after photo.
+- Gives points for confirmed reports and clean-ups, and shows a scoreboard.
 - Ranks litter by the number of sightings within 5 km in the past 12 months (`rank.js`, fixed rules, no AI).
 - Downloads the ranked list as a CSV file.
 
+## Points rules
+
+- **5 points** to the reporter, once another person confirms the report.
+- **20 points** to the person who cleans the spot and adds an after photo.
+- **No points** for cleaning a spot you reported yourself, so nobody is rewarded for dropping litter.
+
 ## What does not work yet
 
-- The litter points marked "sample" are made up to show the ranking.
-- Reports stay on one device and photos are not stored. A shared database comes next.
-- Animal reports open iNaturalist's own upload page. We do not post for the user.
-- No visitor, clean-up crew or researcher has tested it yet.
+- Reports, photos and points stay on one device. There is no shared map yet. A shared database comes next.
+- There are no real accounts. Names are typed in and not verified, so the points rules can be cheated for now.
+- Animal reports open iNaturalist's own upload page. We do not post for the user, because that needs iNaturalist sign-in approval. That is a next step.
+- The litter spots marked "sample" are made up to show the ranking.
+- Nobody outside the team has tested it yet.
 
 ## Run it
 
-Open `index.html` in a browser with an internet connection. Run the ranking tests with `node test.js`.
+Use the live link above, or open `index.html` in a browser with an internet connection. Run the ranking tests with `node test.js` and the points tests with `node points.test.js`.
 
 ## Plan
 
