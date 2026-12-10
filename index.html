@@ -40,6 +40,7 @@ button.main{background:var(--ink);color:#fff;width:100%}
 .btn:focus-within,.shot:focus-within,.pick label:focus-within,:focus-visible{outline:3px solid #1f6feb;outline-offset:2px}
 .shot{position:relative;display:grid;place-items:center;min-height:190px;border:2px dashed var(--mute);border-radius:8px;background:var(--card);cursor:pointer;overflow:hidden;margin-bottom:16px;text-align:center}
 .shot img{width:100%;max-height:320px;object-fit:cover;display:block}.shot span{padding:16px}.shot small{display:block;font-weight:400;color:var(--mute)}
+.shot{margin-bottom:8px}.gal{display:flex;justify-content:center;margin-bottom:8px}
 .pick,.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .pick label{border:2px solid var(--line);background:var(--card);border-radius:8px;padding:12px;text-align:center;cursor:pointer}
 .pick label:has(input:checked){border-color:var(--ink)}
@@ -81,7 +82,9 @@ dialog{border:0;border-radius:8px;padding:20px;width:min(360px,calc(100vw - 32px
 <h2>Add a field record</h2>
 <p class="mute">A researcher cannot be at every beach and camp. You are already there. One photo, one place, one record.</p>
 <form id="f">
-<label class="shot"><img id="preview" alt="Your photo" hidden><span id="photoHint">Take or choose a photo<small>Location data inside the photo is removed.</small></span><input id="photo" type="file" accept="image/*" aria-label="Photo"></label>
+<label class="shot"><img id="preview" alt="Your photo" hidden><span id="photoHint">Take a photo<small>Opens the camera on your phone</small></span><input id="cam" type="file" accept="image/*" capture="environment" aria-label="Take a photo"></label>
+<label class="btn gal">Choose from gallery<input id="photo" type="file" accept="image/*"></label>
+<p class="mute">Location data inside the photo is removed.</p>
 <div class="lab" id="kindLab">What did you see?</div>
 <fieldset class="pick" aria-labelledby="kindLab">
 <label><input type="radio" name="kind" value="litter" checked> Litter</label>
@@ -154,8 +157,11 @@ $('onMap').onclick=()=>{show(wide.matches?'report':'map');pick(true)};
 $('askNo').onclick=()=>$('ask').close();
 $('pickDone').onclick=()=>{pick(false);show('report')};
 map.on('click',e=>{if(picking||document.body.dataset.view==='report')setPin(e.latlng.lat,e.latlng.lng)});
-$('photo').onchange=()=>{const f=$('photo').files[0],i=$('preview');if(i.src)URL.revokeObjectURL(i.src);
- i.hidden=!f;$('photoHint').hidden=!!f;if(f)i.src=URL.createObjectURL(f);else i.removeAttribute('src')};
+let shot=null;
+function setShot(f){shot=f;const i=$('preview');if(i.src)URL.revokeObjectURL(i.src);
+ i.hidden=!f;$('photoHint').hidden=!!f;if(f)i.src=URL.createObjectURL(f);else i.removeAttribute('src')}
+// Closing the camera without a photo keeps the one already chosen.
+['cam','photo'].forEach(id=>$(id).onchange=()=>{if($(id).files[0])setShot($(id).files[0])});
 $('gps').onclick=()=>{const no=()=>$('where').textContent='Could not get your location. Choose it on the map instead.';
  if(!navigator.geolocation)return no();$('where').textContent='Finding you…';
  navigator.geolocation.getCurrentPosition(p=>{setPin(p.coords.latitude,p.coords.longitude);map.setView([pin.lat,pin.lng],13)},no,{timeout:10000})};
@@ -169,14 +175,14 @@ function shrink(file){return new Promise((ok,no)=>{const img=new Image(),url=URL
  img.onerror=()=>{URL.revokeObjectURL(url);no(new Error('That file could not be read as a photo.'))};img.src=url})}
 
 $('f').onsubmit=async e=>{e.preventDefault();
- const by=$('name').value.trim(),file=$('photo').files[0],k=kind();
+ const by=$('name').value.trim(),file=shot,k=kind();
  if(!by)return say('Add a name or nickname first.');
  if(!file)return say('Add a photo first.');
  if(!pin)return say('Place the pin first.');
  let photo;try{photo=await shrink(file)}catch(err){return say(err.message)}
  const r={id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),kind:k,type:k==='litter'?$('type').value:'Animal',...pin,at:new Date().toISOString(),by,photo};
  if(!save([...reports,r]))return;
- $('photo').value='';$('photo').onchange();pin=null;pinMark?.remove();$('where').textContent='No place chosen yet.';$('pickText').textContent='Tap the map where you saw it.';map.setView([r.lat,r.lng],12);show('list');
+ $('cam').value=$('photo').value='';setShot(null);pin=null;pinMark?.remove();$('where').textContent='No place chosen yet.';$('pickText').textContent='Tap the map where you saw it.';map.setView([r.lat,r.lng],12);show('list');
  if(k==='animal')say('Saved here. To help researchers, also ',el('a',{href:'https://www.inaturalist.org/observations/upload',target:'_blank',rel:'noopener',textContent:'post it to iNaturalist'}),', where people will name the animal.');
  else say('Saved. It is now number '+(ranked.findIndex(x=>x.id===r.id)+1)+' on the cleaning list.')};
 
@@ -193,10 +199,10 @@ function card(r,title,line,acts=true){
  if(!r.sample)body.append(el('div',{className:'mute',textContent:'Reported by '+r.by+(r.cleanedBy?', cleaned by '+r.cleanedBy:'')}));
  if(acts&&!r.cleanedBy){const a=el('div',{className:'acts'});
   if(!r.sample&&!r.confirmedBy)a.append(el('button',{type:'button',textContent:'I saw it too',onclick:async()=>{const n=await who('confirm this');if(n)act(addConfirm(r,n))}}));
-  if(r.kind==='litter'){const inp=el('input',{type:'file',accept:'image/*'});
+  if(r.kind==='litter'){const inp=el('input',{type:'file',accept:'image/*'});inp.setAttribute('capture','environment');
    inp.onchange=async()=>{if(!inp.files[0])return;const n=await who('mark this as cleaned');if(!n)return;
     try{act(addClean(r,n,await shrink(inp.files[0]),new Date().toISOString()))}catch(err){say(err.message)}};
-   a.append(el('label',{className:'btn'},'Cleaned it: add after photo',inp))}
+   a.append(el('label',{className:'btn'},'Cleaned it: take after photo',inp))}
   if(a.children.length)body.append(a)}
  const li=el('li',{className:'item'}),pics=[[r.photo,'Before'],[r.afterPhoto,'After cleaning']].filter(p=>p[0]);
  if(pics.length)li.append(el('div',{className:'pics'},...pics.map(([src,alt])=>el('img',{src,alt:alt+' photo of '+r.type}))));
