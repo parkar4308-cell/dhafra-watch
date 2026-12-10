@@ -4,7 +4,7 @@ Tatweer Hackathon Edition 2, Track 1: Environment. Team: import Innovation.
 
 Live demo: https://parkar4308-cell.github.io/dhafra-watch/
 
-**Photograph an animal or a piece of litter. Litter close to recent wildlife gets cleaned first.**
+**Every visitor becomes a field researcher.** A researcher cannot stand on every beach and at every camp, but visitors are already there. With one photo they record an animal or a piece of litter, and those records show crews which spots to clean first.
 
 ## The problem
 
