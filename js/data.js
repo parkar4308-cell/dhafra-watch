@@ -31,11 +31,23 @@ export async function session() {
   return data.session;
 }
 
+// The profile is cached on the phone so consent and saving still work with no signal (offline queue).
+const PROFILE_KEY = 'dhafra:profile';
 export async function profile() {
   const s = await session();
   if (!s) return null;
-  const rows = check(await supa.from('profiles').select('id, display_name, role, consent_at').eq('id', s.user.id).limit(1));
-  return rows[0] ? { ...rows[0], anonymous: !!s.user.is_anonymous } : null;
+  try {
+    const rows = check(await supa.from('profiles').select('id, display_name, role, consent_at').eq('id', s.user.id).limit(1));
+    const p = rows[0] ? { ...rows[0], anonymous: !!s.user.is_anonymous } : null;
+    try { if (p) localStorage.setItem(PROFILE_KEY, JSON.stringify(p)); } catch { /* storage full */ }
+    return p;
+  } catch (e) {
+    try {
+      const cached = JSON.parse(localStorage.getItem(PROFILE_KEY) || 'null');
+      if (cached && cached.id === s.user.id) return cached;
+    } catch { /* bad cache */ }
+    throw e;
+  }
 }
 
 export async function startAnonymous(displayName) {
@@ -78,11 +90,32 @@ export async function siteList() {
   need();
   if (!missing0011.sites) {
     const { data, error } = await supa.from('sites_public').select('*').order('name_en');
-    if (!error && data) return data;
+    if (!error && data) {
+      try { localStorage.setItem(SITES_KEY, JSON.stringify(data)); } catch { /* storage full */ }
+      return data;
+    }
     if (error && isMigrationMissing(error)) missing0011.sites = true;
   }
   const rows = check(await supa.from('sites').select('id, slug, name_en, name_ar, kind, radius_m, rules_note').order('name_en'));
   return rows.map(s => ({ ...s, ...(FALLBACK_COORDS[s.slug] || { lat: 23.6, lng: 53.4 }) }));
+}
+
+// Offline: the nearest known site the person is inside, from the cached site list (same rule as the server).
+const SITES_KEY = 'dhafra:sites';
+export function nearestSiteCached(fix) {
+  let sites = [];
+  try { sites = JSON.parse(localStorage.getItem(SITES_KEY) || '[]'); } catch { return null; }
+  const R = 6371000, rad = x => x * Math.PI / 180;
+  let best = null;
+  for (const s of sites) {
+    if (s.lat == null || s.lng == null) continue;
+    const dLat = rad(s.lat - fix.lat), dLng = rad(s.lng - fix.lng);
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(fix.lat)) * Math.cos(rad(s.lat)) * Math.sin(dLng / 2) ** 2;
+    const d = 2 * R * Math.asin(Math.sqrt(h));
+    const limit = (s.radius_m || 500) + Math.min(fix.accuracy || 100, 100);
+    if (d <= limit && (!best || d < best.d)) best = { ...s, d };
+  }
+  return best;
 }
 
 export async function sitePublicRecords(siteId, limit = 30) {
@@ -175,9 +208,11 @@ export async function retryDrafts() {
 }
 export const draftCount = async () => (await allDrafts()).length;
 
-export async function confirmReport(reportId) {
+export async function confirmReport(reportId, fix) {
   need();
-  return check(await supa.rpc('confirm_report', { p_report_id: reportId }));
+  return check(await supa.rpc('confirm_report', {
+    p_report_id: reportId, p_lat: fix?.lat ?? null, p_lng: fix?.lng ?? null, p_acc: fix?.accuracy ?? null,
+  }));
 }
 
 export async function closeLitterReport({ reportId, photo, fix }) {
@@ -190,6 +225,7 @@ export async function closeLitterReport({ reportId, photo, fix }) {
     p_photo_hash: photo.hash,
     p_lat: fix?.lat ?? null,
     p_lng: fix?.lng ?? null,
+    p_acc: fix?.accuracy ?? null,
   }));
 }
 
@@ -246,9 +282,11 @@ export async function rsvpEvent(eventId) {
   return check(await supa.rpc('rsvp_event', { p_event_id: eventId }));
 }
 
-export async function checkinEvent(eventId) {
+export async function checkinEvent(eventId, fix) {
   need();
-  return check(await supa.rpc('checkin_event', { p_event_id: eventId }));
+  return check(await supa.rpc('checkin_event', {
+    p_event_id: eventId, p_lat: fix?.lat ?? null, p_lng: fix?.lng ?? null, p_acc: fix?.accuracy ?? null,
+  }));
 }
 
 // ---------- observation requests & export log ----------

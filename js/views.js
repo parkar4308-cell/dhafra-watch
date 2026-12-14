@@ -335,7 +335,7 @@ export async function publicMap() {
       el('strong', { textContent: 'Closest to you' }),
       rows.length
         ? el('ul', { class: 'near-list' }, rows)
-        : el('p', { class: 'sub', textContent: 'No bins or recycling are mapped near here on OpenStreetMap yet.' }),
+        : el('p', { class: 'sub', textContent: 'No bins or recycling are mapped within 1.5 km of you on OpenStreetMap. Take your rubbish with you: most Al Dhafra beaches have no bins on the map yet.' }),
       el('p', { class: 'sub', style: 'font-size:12px', textContent: 'Bins and recycling: OpenStreetMap contributors. Tap a distance for directions.' })));
   }
 
@@ -559,8 +559,10 @@ export async function add() {
       el('img', { src: p.url, alt: 'Captured preview' }),
       el('span', { class: 'retake-pill', textContent: 'Retake' }));
     if (AI_ENABLED) {
-      aiSlot.textContent = 'Checking photo with AI…';
-      const sug = await D.askAiSuggestion(p, kind);
+      const who = await ensureContributor();
+      if (!who) { aiSlot.textContent = 'Start as a camper to get an AI suggestion. You can still pick manually below.'; return; }
+      aiSlot.textContent = navigator.onLine === false ? 'No signal, so no AI suggestion. Pick manually below.' : 'Checking photo with AI…';
+      const sug = navigator.onLine === false ? null : await D.askAiSuggestion(p, kind);
       aiSuggestion = sug;
       if (!sug) {
         aiSlot.textContent = 'No AI suggestion available. Pick manually below.';
@@ -618,9 +620,12 @@ export async function add() {
       }
 
       // Inside a site: attach to it. Outside every site: start a spot here (never fall back to the selected site).
-      let near = await D.nearestSite(fix).catch(() => null);
-      if (!near) near = await D.createSpot(fix, '').catch(() => null);
-      const targetSite = near?.slug ? (await D.siteSummary(near.slug).catch(() => null))?.site : null;
+      const offline = navigator.onLine === false;
+      let near = offline ? D.nearestSiteCached(fix) : await D.nearestSite(fix).catch(() => D.nearestSiteCached(fix));
+      if (!near && !offline) near = await D.createSpot(fix, '').catch(() => null);
+      const targetSite = near?.slug
+        ? ((await D.siteSummary(near.slug).catch(() => null))?.site || (near.id ? near : null))
+        : null;
       if (targetSite && activeSite && targetSite.slug !== activeSite.slug) {
         say(`You are at ${targetSite.name_en}, not ${activeSite.name_en}. Saving it here.`);
       }
@@ -793,7 +798,7 @@ export async function checkout() {
   let leftLitter = null; // Required Yes/No choice — neither pre-selected!
 
   const choice = el('div', { class: 'choice choice-2', role: 'group', 'aria-label': 'Is the pitch clear of litter?' });
-  const yesBtn = el('button', { type: 'button', textContent: 'Yes, left clean', 'aria-pressed': 'false' });
+  const yesBtn = el('button', { type: 'button', textContent: 'Yes, I left it clean', 'aria-pressed': 'false' });
   const noBtn = el('button', { type: 'button', textContent: 'Litter left', 'aria-pressed': 'false' });
   yesBtn.onclick = () => {
     leftLitter = false;
@@ -836,7 +841,7 @@ export async function checkout() {
     el('div', { class: 'actions' }, btn)));
 }
 
-const RESULT_TEXT = { pass: 'Left clean', needs_check: 'Needs a check', fail: 'Litter left' };
+const RESULT_TEXT = { pass: 'Left clean (self-reported)', needs_check: 'Needs a check', fail: 'Litter left' };
 function showResult(trip, beforeUrl, afterUrl, ledgerPts) {
   setTopbar({ title: 'Trip result', back: '#/' });
   const mins = Math.max(0, Math.round((new Date(trip.checkout_at) - new Date(trip.checkin_at)) / 60000));
@@ -860,6 +865,7 @@ function showResult(trip, beforeUrl, afterUrl, ledgerPts) {
       trip.result_reasons?.length
         ? el('div', {}, el('strong', { textContent: 'Rule check notes: ' }), el('span', { textContent: trip.result_reasons.join('; ') }))
         : el('div', {}, el('strong', { textContent: 'Checked by rules: ' }), el('span', { textContent: 'photos differ, within 150 m, over minimum time, GPS ok.' })),
+      el('div', {}, el('strong', { textContent: 'Your answer: ' }), el('span', { textContent: trip.left_litter === true ? 'you said litter was left.' : 'you said you left it clean. Nobody has checked this yet.' })),
       el('div', {}, el('strong', { textContent: 'Not checked: ' }), el('span', { textContent: 'whether litter is visible in the photo.' }))),
     el('div', { class: 'actions' },
       el('a', { class: 'btn btn-primary', href: '#/passport', textContent: 'Open my passport' }),
@@ -935,7 +941,7 @@ export async function passport() {
         el('span', { textContent: b.earned ? '[✓]' : '[ ]', style: `color:${b.earned ? 'var(--mangrove)' : 'var(--muted)'}` }),
         el('span', { textContent: b.name })),
       el('div', { class: 'badge-desc', textContent: b.rule })))),
-    el('div', { class: 'section-hd' }, el('h2', { textContent: 'Recent verified actions' })),
+    el('div', { class: 'section-hd' }, el('h2', { textContent: 'Recent actions' })),
     s.recent.length
       ? el('ul', { class: 'list' }, s.recent.map(r => el('li', {},
           el('div', { class: 'feed-row' },

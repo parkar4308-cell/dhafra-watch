@@ -258,10 +258,13 @@ export async function openConfirmCleanSheet(report, siteName, onDone) {
       confirmBtn.onclick = async () => {
         const p = await ensureContributor();
         if (!p) return;
-        const undo = busy(confirmBtn, 'Confirming…');
+        const undo = busy(confirmBtn, 'Checking you are here…');
         try {
-          await D.confirmReport(report.id);
-          say('Confirmed. +5 points awarded to the original reporter.');
+          const fix = await getFix({ timeoutMs: 8000, goodEnoughM: 30 });
+          const res = await D.confirmReport(report.id, fix);
+          say(res.points_awarded_to_reporter
+            ? `Confirmed. +${res.points_awarded_to_reporter} points to the person who reported it.`
+            : 'Confirmed. The reporter has reached today\'s points limit.');
           close();
           window.dispatchEvent(new Event('app:refresh'));
           if (onDone) onDone();
@@ -278,11 +281,13 @@ export async function openConfirmCleanSheet(report, siteName, onDone) {
         if (!photo) return;
         const undo = busy(cleanBtn, 'Verifying clean-up…');
         try {
-          const fix = await getFix({ timeoutMs: 7000 }).catch(() => null);
+          const fix = await getFix({ timeoutMs: 8000, goodEnoughM: 30 });
           const res = await D.closeLitterReport({ reportId: report.id, photo, fix });
           say(res.own_report
             ? 'Marked cleaned. Cleaning your own report earns 0 points.'
-            : `Marked cleaned. +${res.points_earned} points added to your passport.`);
+            : res.points_earned
+              ? `Marked cleaned. +${res.points_earned} points added to your passport.`
+              : 'Marked cleaned. You have reached today\'s clean-up points limit.');
           close();
           window.dispatchEvent(new Event('app:refresh'));
           if (onDone) onDone();

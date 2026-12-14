@@ -52,7 +52,8 @@ export async function research() {
   let mode = 'exact';
   let group = 'all';
 
-  const needsReview = rows.filter(r => r.quality === 'needs_id');
+  // Rough-GPS records are saved as casual; they still need an expert look until someone reviews them.
+  const needsReview = rows.filter(r => r.quality === 'needs_id' || (r.quality === 'casual' && !r.expert_choice));
   const tabsBar = el('div', { class: 'seg-tabs', role: 'tablist' });
   const panel = el('div', {});
 
@@ -201,7 +202,7 @@ export async function research() {
                 el('div', { class: 'feed-title-text', textContent: r.user_choice || r.species_text || r.litter_type || r.taxon_group }),
                 el('div', { class: 'feed-sub', textContent: `${r.site_name || 'Al Dhafra'} · ${fmtWhen(r.captured_at)}` })),
               statusPill(r.quality)))))
-        : el('p', { class: 'empty', textContent: 'All records have been reviewed.' }));
+        : el('p', { class: 'empty', textContent: rows.length ? 'Nothing is waiting for review.' : 'No records yet. They appear here as campers add them.' }));
   }
 
   function renderRequestsTab() {

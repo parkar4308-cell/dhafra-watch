@@ -21,6 +21,20 @@ const EVENT_SCHEMA = {
   required: ['is_environment_event', 'title', 'category'],
 };
 
+function parseIcsDate(raw: string): string | null {
+  const s = (raw || '').trim();
+  if (!s) return null;
+  const compact = s.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/i);
+  if (compact) {
+    const [, y, m, d, hh = '09', mm = '00', ss = '00', z] = compact;
+    const iso = `${y}-${m}-${d}T${hh}:${mm}:${ss}${z ? 'Z' : '+04:00'}`;
+    const dt = new Date(iso);
+    return Number.isNaN(dt.getTime()) ? null : dt.toISOString();
+  }
+  const parsed = new Date(s);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
 function parseIcsEvents(icsText: string, sourceFeed: string) {
   const blocks = icsText.split(/BEGIN:VEVENT/i).slice(1);
   return blocks.slice(0, 20).map((b) => {
@@ -43,9 +57,9 @@ async function geminiJson(prompt: string, schema: unknown, imageB64?: string) {
   if (!apiKey) return null;
   const models = [...new Set([
     Deno.env.get('GEMINI_MODEL'),
-    'gemini-3-flash-preview',
-    'gemini-2.5-flash',
+    'gemini-2.5-flash',          // stable first; preview models can be withdrawn
     'gemini-2.5-flash-lite',
+    'gemini-3-flash-preview',
   ].filter(Boolean))] as string[];
   const parts: unknown[] = [{ text: prompt }];
   if (imageB64) {
@@ -79,6 +93,42 @@ async function geminiJson(prompt: string, schema: unknown, imageB64?: string) {
   return null;
 }
 
+
+// Only event pages from known organisers are fetched (no arbitrary URLs: SSRF and cost).
+// Extra hosts can be added with the EVENT_URL_ALLOWLIST secret (comma separated).
+const DEFAULT_HOSTS = ['lu.ma', 'luma.com', 'eventbrite.com', 'eventbrite.ae', 'emiratesnature.org',
+  'ead.gov.ae', 'tadweer.ae', 'dewa.gov.ae', 'goumbook.com', 'theclimatetribe.org'];
+function allowedHost(raw: string): boolean {
+  let host = '';
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'https:') return false;
+    host = u.hostname.toLowerCase();
+  } catch { return false; }
+  const extra = (Deno.env.get('EVENT_URL_ALLOWLIST') || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
+  return [...DEFAULT_HOSTS, ...extra].some((h) => host === h || host.endsWith('.' + h));
+}
+const MAX_PAGE_BYTES = 400_000;
+const MAX_IMAGE_B64 = 1_500_000;   // about 1.1 MB of JPEG
+const EXTRACTS_PER_DAY = 10;
+
+async function readCapped(resp: Response, max: number): Promise<string> {
+  const reader = resp.body?.getReader();
+  if (!reader) return '';
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (size < max) {
+    const { done, value } = await reader.read();
+    if (done || !value) break;
+    chunks.push(value); size += value.length;
+  }
+  reader.cancel().catch(() => {});
+  const all = new Uint8Array(Math.min(size, max));
+  let off = 0;
+  for (const c of chunks) { const part = c.subarray(0, all.length - off); all.set(part, off); off += part.length; if (off >= all.length) break; }
+  return new TextDecoder().decode(all);
+}
+
 Deno.serve(async (req) => {
   const headers = { ...corsHeaders(req), 'Content-Type': 'application/json' };
   if (req.method === 'OPTIONS') return new Response('ok', { headers });
@@ -95,12 +145,34 @@ Deno.serve(async (req) => {
       const userClient = createClient(supaUrl, anonKey, { global: { headers: { Authorization: authHeader } } });
       const { data: authData } = await userClient.auth.getUser();
       if (!authData.user) return new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401, headers });
+      const uid = authData.user.id;
+
+      if (body.url && !allowedHost(String(body.url))) {
+        return new Response(JSON.stringify({ error: 'Paste a link from Luma, Eventbrite or a known UAE organiser, or add a flyer photo instead.' }), { status: 400, headers });
+      }
+      if (body.image_b64 && String(body.image_b64).length > MAX_IMAGE_B64) {
+        return new Response(JSON.stringify({ error: 'That flyer image is too large. Take a smaller photo.' }), { status: 413, headers });
+      }
+      if (!body.url && !body.image_b64) {
+        return new Response(JSON.stringify({ error: 'Add an event link or a flyer photo.' }), { status: 400, headers });
+      }
+
+      // Per-person daily cap, counted in access_log (service role).
+      const adminX = createClient(supaUrl, serviceKey);
+      const since = new Date(Date.now() - 86_400_000).toISOString();
+      const { count } = await adminX.from('access_log').select('id', { count: 'exact', head: true })
+        .eq('user_id', uid).eq('action', 'event_extract').gte('created_at', since);
+      if ((count || 0) >= EXTRACTS_PER_DAY) {
+        return new Response(JSON.stringify({ error: `You can read ${EXTRACTS_PER_DAY} event links or flyers a day. Fill the form by hand for now.` }), { status: 429, headers });
+      }
+      await adminX.from('access_log').insert({ user_id: uid, action: 'event_extract', details: { url: body.url ? String(body.url).slice(0, 200) : null, image: Boolean(body.image_b64) } });
 
       let pageText = '';
-      if (body.url && /^https?:\/\//i.test(body.url)) {
-        const resp = await fetch(body.url, { signal: AbortSignal.timeout(5000) }).catch(() => null);
-        if (resp?.ok) {
-          const html = await resp.text();
+      if (body.url) {
+        const resp = await fetch(String(body.url), { signal: AbortSignal.timeout(5000), redirect: 'follow' }).catch(() => null);
+        // A redirect may not leave the allowlist.
+        if (resp?.ok && allowedHost(resp.url || String(body.url))) {
+          const html = await readCapped(resp, MAX_PAGE_BYTES);
           pageText = html.replace(/<script[^>]*>[\s\S]*?<\/script>/gi, ' ')
             .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, ' ')
             .replace(/<[^>]+>/g, ' ')
@@ -119,9 +191,14 @@ ${pageText ? `Web page text: ${pageText}` : 'Extract details from the attached e
     }
 
     if (mode === 'scan') {
+      const admin = createClient(supaUrl, serviceKey);
       const cronSecret = Deno.env.get('SCOUT_CRON_SECRET');
       const givenSecret = req.headers.get('x-scout-secret') || '';
       let authorized = !!(cronSecret && givenSecret && givenSecret === cronSecret);
+      if (!authorized && givenSecret) {
+        const { data: vaultOk } = await admin.rpc('verify_cron_secret', { p_secret: givenSecret });
+        authorized = vaultOk === true;
+      }
       if (!authorized && authHeader) {
         const userClient = createClient(supaUrl, anonKey, { global: { headers: { Authorization: authHeader } } });
         const { data: isRes } = await userClient.rpc('is_researcher');
@@ -171,7 +248,6 @@ ${pageText ? `Web page text: ${pageText}` : 'Extract details from the attached e
         batchSchema,
       );
 
-      const admin = createClient(supaUrl, serviceKey);
       const { data: sites } = await admin.from('sites').select('id, slug');
       const siteBySlug = new Map((sites || []).map((s: { id: string; slug: string }) => [s.slug, s.id]));
 
@@ -180,11 +256,13 @@ ${pageText ? `Web page text: ${pageText}` : 'Extract details from the attached e
         if (!item.is_environment_event) continue;
         const src = candidates[item.index];
         if (!src || !src.starts_at) continue;
+        const startsAtIso = parseIcsDate(src.starts_at);
+        if (!startsAtIso) continue;
         const { error } = await admin.from('events').upsert({
           site_id: item.site_slug ? siteBySlug.get(item.site_slug) || null : null,
           title: src.title.slice(0, 120),
           description: src.description.slice(0, 600),
-          starts_at: new Date(src.starts_at).toISOString(),
+          starts_at: startsAtIso,
           location_text: src.location_text.slice(0, 120),
           source_url: src.source_url,
           luma_url: src.source_url.includes('lu.ma') ? src.source_url : null,

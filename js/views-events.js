@@ -1,6 +1,7 @@
 // Events screen (#/events) and Host Event sheet (including URL / flyer AI extraction).
 import { el, say, render, busy, setTopbar, openSheet, statusPill, fmtWhen, friendlyError } from './ui.js';
 import { takePhoto } from './camera.js';
+import { getFix } from './geo.js';
 import * as D from './data.js';
 import { ensureContributor, roleTopbarPill } from './views-shared.js';
 
@@ -72,11 +73,14 @@ export async function eventsView() {
             onclick: async () => {
               const p = await ensureContributor();
               if (!p) return;
-              const undo = busy(rightBtn, 'Checking in…');
+              const undo = busy(rightBtn, 'Checking you are here…');
               try {
-                const res = await D.checkinEvent(ev.id);
+                const fix = ev.site_id ? await getFix({ timeoutMs: 8000, goodEnoughM: 30 }) : null;
+                const res = await D.checkinEvent(ev.id, fix);
                 rsvpMap.set(ev.id, { event_id: ev.id, checked_in_at: new Date().toISOString() });
-                say(`Checked in! +${res.points_earned} points added to your passport.`);
+                say(res.points_earned
+                  ? `Checked in. +${res.points_earned} points added to your passport.`
+                  : 'Checked in. No points for this one: it has no site, it is your own event, or you reached today\'s limit.');
                 draw();
               } catch (e) {
                 undo();
