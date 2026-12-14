@@ -1,7 +1,7 @@
 // Researcher Sign-in (#/signin), 4-tab Researcher Workbench (#/research), and Record Provenance Detail (#/record/:id).
 import { el, say, render, busy, setTopbar, openSheet, statusPill, typeBadge, fmtWhen, friendlyError } from './ui.js';
 import * as D from './data.js';
-import { COLORS, leafletMap, dot, sensitiveCellLayer, rankOpenLitter, openExportSheet, recordLabel } from './views-shared.js';
+import { COLORS, leafletMap, dot, sensitiveCellLayer, rankOpenLitter, openExportSheet, recordLabel, attachInatOverlay } from './views-shared.js';
 
 export async function signin() {
   setTopbar({ title: 'Researcher sign-in', back: '#/passport' });
@@ -109,15 +109,14 @@ export async function research() {
 
     const m = leafletMap(mapNode);
     const layer = m ? L.layerGroup().addTo(m) : null;
-    const inatLayer = m ? L.layerGroup().addTo(m) : null;
-    if (inatLayer) {
-      inat.forEach(o => dot(o.lat, o.lng, COLORS.inat, 5)
-        .bindPopup(`${o.common_name || o.taxon_name} (iNaturalist, ${o.observed_on})`).addTo(inatLayer));
-    }
+    // Live iNaturalist animals in view, as context for the team's own records.
+    const inatLive = attachInatOverlay({ m, fallback: inat, isOn: () => group === 'all' || group === 'sighting' });
+    mapNode.after(inatLive.controls);
 
     function draw() {
       const vis = visibleRows();
       countLine.textContent = `${vis.length} record${vis.length === 1 ? '' : 's'}`;
+      inatLive.refresh();
       if (m && layer) {
         layer.clearLayers();
         if (mode === 'exact') {

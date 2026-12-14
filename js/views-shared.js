@@ -5,6 +5,7 @@ import { getFix } from './geo.js';
 import * as D from './data.js';
 import { buildCsv, buildPublicCsv } from './export.js';
 import { DATASET_NAME } from './config.js';
+import { fetchInatLive, filterInat, INAT_GROUPS, MONTHS, inatLabel } from './inat.js';
 
 export const COLORS = { litter: '#B7791F', sighting: '#2F6B3F', inat: '#0E5A6E' };
 export const LITTER = [
@@ -351,4 +352,91 @@ export function openExportSheet({ rows, exact, siteNames = {} }) {
         btn);
     },
   });
+}
+
+// ---------- Live iNaturalist overlay (all wild animals in view), shared by the public and research maps ----------
+
+// m: Leaflet map. cardSlot: where the tapped-sighting card goes (null = use a Leaflet popup).
+// fallback: rows from our inat_cache copy, used when the live API is unreachable.
+// isOn(): whether the overlay should currently show.
+export function attachInatOverlay({ m, cardSlot = null, fallback = [], isOn = () => true }) {
+  const layer = m ? L.layerGroup().addTo(m) : null;
+  let data = { items: [], total: 0, live: false };
+  let group = 'all';
+  let month = 0;
+  let seq = 0;
+
+  const status = el('span', { class: 'gps-line inat-status', textContent: '' });
+  const groupSel = el('select', { 'aria-label': 'Animal group' },
+    INAT_GROUPS.map(([v, t]) => el('option', { value: v, textContent: t })));
+  const monthSel = el('select', { 'aria-label': 'Month seen' },
+    el('option', { value: '0', textContent: 'Any month' }),
+    MONTHS.map((t, i) => el('option', { value: String(i + 1), textContent: t })));
+  groupSel.onchange = () => { group = groupSel.value; draw(); };
+  monthSel.onchange = () => { month = Number(monthSel.value); draw(); };
+  const controls = el('div', { class: 'inat-tools' }, groupSel, monthSel, status);
+
+  function openPhoto(o) {
+    openSheet({
+      title: inatLabel(o),
+      body: el('div', { class: 'pad-y stack' },
+        el('img', { class: 'inat-photo', src: o.photo_url, alt: `Photo of ${inatLabel(o)} on iNaturalist` }),
+        el('p', { class: 'sub', textContent: o.photo_credit || `iNaturalist observer, ${o.photo_license.toUpperCase()}` }),
+        el('a', { class: 'btn btn-outline btn-sm', href: o.url, target: '_blank', rel: 'noopener noreferrer', textContent: 'View on iNaturalist' })),
+    });
+  }
+
+  function card(o) {
+    const where = o.obscured
+      ? 'Location blurred by iNaturalist to protect the animal or the observer.'
+      : (o.accuracy_m ? `Placed to ±${Math.round(o.accuracy_m)} m` : 'Accuracy not given');
+    return el('div', { class: 'map-card stack' },
+      el('div', { class: 'inat-head' },
+        o.thumb_url ? el('button', { class: 'inat-thumb', 'aria-label': 'Open photo', onclick: () => openPhoto(o) },
+          el('img', { src: o.thumb_url, alt: '' })) : null,
+        el('div', {},
+          el('strong', { textContent: o.common_name || o.taxon_name }),
+          o.common_name ? el('p', { class: 'sub', style: 'font-style:italic', textContent: o.taxon_name }) : null)),
+      el('p', { class: 'sub', textContent: `iNaturalist research grade · seen ${o.observed_on || 'date unknown'}${o.observer ? ' by ' + o.observer : ''}` }),
+      el('p', { class: 'sub', textContent: where }),
+      !o.thumb_url && o.has_photo ? el('p', { class: 'sub', textContent: 'The photo is all rights reserved, so it is only shown on iNaturalist.' }) : null,
+      el('a', { class: 'btn btn-outline btn-sm', href: o.url, target: '_blank', rel: 'noopener noreferrer', textContent: 'View on iNaturalist' }));
+  }
+
+  function draw() {
+    if (!layer) return;
+    layer.clearLayers();
+    controls.hidden = !isOn();
+    if (!isOn()) return;
+    const shown = filterInat(data.items, { group, month });
+    shown.forEach(o => {
+      const mark = o.obscured
+        ? L.circleMarker([o.lat, o.lng], { radius: 6, color: COLORS.inat, weight: 2, dashArray: '2 3', fillOpacity: 0 })
+        : dot(o.lat, o.lng, COLORS.inat, 5);
+      if (cardSlot) mark.on('click', () => cardSlot.replaceChildren(card(o)));
+      else mark.bindPopup(() => card(o));
+      mark.addTo(layer);
+    });
+    const filtered = group !== 'all' || month;
+    const of = filtered ? ` of the latest ${data.items.length}` : '';
+    const more = data.total > data.items.length ? ` (${data.total} in this view, zoom in for more)` : '';
+    status.textContent = data.live
+      ? `${shown.length} iNaturalist sighting${shown.length === 1 ? '' : 's'}${of}${more}`
+      : `iNaturalist is unreachable, showing ${shown.length} saved sighting${shown.length === 1 ? '' : 's'}`;
+  }
+
+  async function load() {
+    if (!m || !isOn()) { draw(); return; }
+    const b = m.getBounds();
+    const mine = ++seq;
+    status.textContent = 'Loading iNaturalist sightings…';
+    const res = await fetchInatLive({ south: b.getSouth(), west: b.getWest(), north: b.getNorth(), east: b.getEast() }, { fallback });
+    if (mine !== seq) return;   // a newer pan already started
+    data = res;
+    draw();
+  }
+
+  let t = null;
+  if (m) m.on('moveend', () => { clearTimeout(t); t = setTimeout(load, 450); });
+  return { controls, refresh: load, redraw: draw };
 }

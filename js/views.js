@@ -9,7 +9,7 @@ import { summarise, label } from './passport.js';
 import {
   COLORS, LITTER, GROUPS, state, setActiveSiteSlug, roleTopbarPill,
   leafletMap, dot, sensitiveCellLayer, recordLabel, rankOpenLitter,
-  ensureContributor, openSitePickerSheet, openConfirmCleanSheet, openExportSheet,
+  ensureContributor, openSitePickerSheet, openConfirmCleanSheet, openExportSheet, attachInatOverlay,
 } from './views-shared.js';
 import { fetchNearbyWaste, nearestByKind, WASTE_KINDS } from './nearby.js';
 
@@ -304,10 +304,14 @@ export async function publicMap() {
   const gpsLine = el('span', { class: 'gps-line', textContent: 'Find bins, recycling and records near you.' });
   const meBtn = el('button', { class: 'btn btn-outline btn-sm', textContent: 'Near me' });
 
-  render(el('div', {}, chips, mapNode, el('div', { class: 'map-tools' }, meBtn, gpsLine), cardSlot));
+  const inatSlot = el('div', {});
+  render(el('div', {}, chips, mapNode, el('div', { class: 'map-tools' }, meBtn, gpsLine), inatSlot, cardSlot));
 
   const m = leafletMap(mapNode, state.lastFix ? [state.lastFix.lat, state.lastFix.lng] : [23.85, 53.35], state.lastFix ? 15 : 8);
   const siteLayer = m ? L.layerGroup().addTo(m) : null;
+  // Live iNaturalist animals in view (all of Animalia); our saved copy is the offline fallback.
+  const inatLive = attachInatOverlay({ m, cardSlot, fallback: inat, isOn: () => filter === 'inat' || filter === 'sighting' || filter === 'all' });
+  inatSlot.append(inatLive.controls);
   const pinLayer = m ? L.layerGroup().addTo(m) : null;
   const wasteLayer = m ? L.layerGroup().addTo(m) : null;
   const meLayer = m ? L.layerGroup().addTo(m) : null;
@@ -427,16 +431,7 @@ export async function publicMap() {
       if (!here) locate(false); else showNearestCard();
       return;
     }
-    if (filter === 'inat' || filter === 'all') {
-      inat.forEach(o => {
-        dot(o.lat, o.lng, COLORS.inat, 5).on('click', () => {
-          cardSlot.replaceChildren(el('div', { class: 'map-card stack' },
-            el('div', { style: 'display:flex;align-items:center;gap:8px' }, typeBadge('sighting'), el('strong', { textContent: o.common_name || o.taxon_name })),
-            el('p', { class: 'sub', textContent: `iNaturalist sighting · ${o.observed_on} · ${o.quality_grade || 'research'}` }),
-            o.url ? el('a', { class: 'btn btn-outline btn-sm', href: o.url, target: '_blank', rel: 'noopener noreferrer', textContent: 'View on iNaturalist' }) : null));
-        }).addTo(pinLayer);
-      });
-    }
+    inatLive.refresh();
     if (filter !== 'inat') {
       const items = filter === 'priority'
         ? ranked
