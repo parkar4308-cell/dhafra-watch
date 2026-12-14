@@ -14,6 +14,34 @@ import {
 import { fetchNearbyWaste, nearestByKind, WASTE_KINDS } from './nearby.js';
 
 const go = hash => { location.hash = hash; };
+
+// Check in at the site you are standing in, or start a spot right here when none is near.
+// Never sends someone to a site they are not at (council fix, Dec 14, 2026).
+async function checkInWhereYouAre(btn) {
+  const contributor = await ensureContributor();
+  if (!contributor) return;
+  const undo = btn ? busy(btn, 'Finding where you are…') : null;
+  try {
+    const fix = await getFix({ timeoutMs: 8000, goodEnoughM: 30 });
+    state.lastFix = fix;
+    let near = await D.nearestSite(fix).catch(() => null);
+    if (!near) {
+      near = await D.createSpot(fix, '');
+      say('No site here yet, so a new spot was started where you are.');
+    }
+    setActiveSiteSlug(near.slug);
+    go('#/checkin/' + near.slug);
+  } catch (e) {
+    say(/location/i.test(e.message) ? 'Turn on location to check in. Check-in only works where you are standing.' : friendlyError(e));
+  } finally {
+    if (undo) undo();
+  }
+}
+function checkInHereButton(label = 'Check in where you are') {
+  const b = el('button', { class: 'btn btn-primary', textContent: label });
+  b.onclick = () => checkInWhereYouAre(b);
+  return b;
+}
 const fmtDist = m => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`);
 const directionsUrl = p => `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`;
 const notReady = () => {
@@ -86,7 +114,7 @@ export async function home() {
     el('div', { style: 'margin-top:12px' },
       trip
         ? el('a', { class: 'btn btn-primary', href: '#/add', textContent: `Add a record at ${activeSite.name_en}` })
-        : el('a', { class: 'btn btn-primary', href: '#/checkin/' + activeSite.slug, textContent: `Check in at ${activeSite.name_en}` })));
+        : checkInHereButton()));
 
   // 3-up live counts + shared monthly site total
   const stats = el('div', { class: 'stats' },
@@ -579,24 +607,28 @@ export async function add() {
 
     const undo = busy(saveBtn, 'Saving…');
     try {
-      let fix = state.lastFix;
-      let manualPin = false;
+      // A record belongs where the person stands: live GPS only, never the selected site's centre.
+      const manualPin = false;
+      let fix;
       try {
         fix = await getFix({ timeoutMs: 8000, goodEnoughM: 25 });
         state.lastFix = fix;
         gpsBadge.textContent = `GPS ±${Math.round(fix.accuracy)} m`;
       } catch (_gpsErr) {
-        if (activeSite?.lat != null) {
-          fix = { lat: activeSite.lat, lng: activeSite.lng, accuracy: 250 };
-          manualPin = true;
-        } else {
-          throw new Error('Location is off. Allow location or pick an Al Dhafra site first.');
-        }
+        throw new Error('Turn on location to save. Records are placed where you are standing.');
+      }
+      // Rough GPS (indoors, laptops) still saves; the database marks it "casual" quality so researchers can filter it out.
+      if (fix.accuracy > 150) {
+        say(`GPS is rough (±${Math.round(fix.accuracy)} m), so this is saved as a rough location.`);
       }
 
-      const near = !manualPin ? await D.nearestSite(fix).catch(() => null) : null;
-      const targetSlug = near?.slug || activeSite?.slug;
-      const targetSite = targetSlug ? (await D.siteSummary(targetSlug).catch(() => null))?.site : activeSite;
+      // Inside a site: attach to it. Outside every site: start a spot here (never fall back to the selected site).
+      let near = await D.nearestSite(fix).catch(() => null);
+      if (!near) near = await D.createSpot(fix, '').catch(() => null);
+      const targetSite = near?.slug ? (await D.siteSummary(near.slug).catch(() => null))?.site : null;
+      if (targetSite && activeSite && targetSite.slug !== activeSite.slug) {
+        say(`You are at ${targetSite.name_en}, not ${activeSite.name_en}. Saving it here.`);
+      }
       const rows = [];
       const nowIso = new Date().toISOString();
 
@@ -713,12 +745,28 @@ export async function checkin(slug) {
   btn.onclick = async () => {
     const contributor = await ensureContributor();
     if (!contributor) return;
+    // Check presence before the photo, so nobody takes a picture only to be refused.
+    let fix;
+    try {
+      fix = await getFix({ timeoutMs: 8000 });
+      state.lastFix = fix;
+    } catch (_e) {
+      say('Turn on location to check in. Check-in only works at the site itself.');
+      return;
+    }
+    // Visitor spots show a rounded (about 1 km) centre to the public, so the database checks the exact one instead.
+    const distM = window.distanceKm(fix, sum.site) * 1000;
+    if (sum.site.kind !== 'other' && distM > (sum.site.radius_m || 500) + Math.min(fix.accuracy, 100)) {
+      const km = distM >= 1000 ? `${(distM / 1000).toFixed(1)} km` : `${Math.round(distM)} m`;
+      say(`You are ${km} from ${sum.site.name_en}. Tap again to check in where you are instead.`);
+      btn.textContent = 'Check in where you are';
+      btn.onclick = () => checkInWhereYouAre(btn);
+      return;
+    }
     const photo = await takePhoto('Photograph your pitch before you settle in');
     if (!photo) return;
     const undo = busy(btn, 'Checking in…');
     try {
-      const fix = await getFix({ timeoutMs: 8000 });
-      state.lastFix = fix;
       await D.checkIn({ siteId: sum.site.id, groupSize: size, fix, photo });
       say('Checked in. Check out with an after photo when you leave.');
       window.dispatchEvent(new Event('app:refresh'));
