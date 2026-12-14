@@ -32,7 +32,7 @@ export async function eventsView() {
         class: 'empty',
         textContent: tab === 'mine'
           ? 'You have not RSVP’d to any events yet.'
-          : 'No upcoming events yet. Tap + Host to add an Al Dhafra clean-up or walk.',
+          : 'No upcoming events yet. Find one below and add it with + Host, or host your own Al Dhafra clean-up.',
       }));
       return;
     }
@@ -121,7 +121,29 @@ export async function eventsView() {
   });
 
   draw();
-  render(el('div', {}, chips, listEl));
+  render(el('div', {}, chips, listEl, whereToFind()));
+}
+
+// Most UAE environment events are announced on organiser pages with no feed (research, Dec 14, 2026),
+// so we point people there and they paste the link into + Host to add it here.
+const EVENT_SOURCES = [
+  ['Volunteers.ae', 'National volunteering platform; filter by Environmental.', 'https://www.volunteers.ae/'],
+  ['Leaders of Change (Emirates Nature-WWF)', 'Field surveys, camera traps, mangrove and beach days.', 'https://www.leadersofchange.ae/'],
+  ['EAD community volunteering', 'Green Citizen clean-ups and Murshed youth rangers, Abu Dhabi.', 'https://www.ead.gov.ae/en/Media-Centre/News/Four-Unique-Community-Volunteering-Opportunities'],
+  ['Emirates Environmental Group', 'Clean UAE and recycling drives across all emirates.', 'https://www.eeg-uae.org/'],
+  ['Azraq', 'Marine conservation: beach clean-ups and mangrove planting.', 'https://azraqme.org/events/'],
+  ['Goumbook', 'UAE sustainability community and talks.', 'https://goumbook.com/'],
+];
+function whereToFind() {
+  return el('section', {},
+    el('div', { class: 'section-hd' }, el('h2', { textContent: 'Where to find more events' })),
+    el('p', { class: 'sub', style: 'padding:0 16px 8px', textContent: 'Found one? Copy its link, tap + Host and paste it: the details fill in for you.' }),
+    el('ul', { class: 'list' }, EVENT_SOURCES.map(([name, what, url]) => el('li', {},
+      el('a', { class: 'help-row', href: url, target: '_blank', rel: 'noopener noreferrer' },
+        el('div', { class: 'feed-main' },
+          el('div', { class: 'feed-title-text', textContent: name }),
+          el('div', { class: 'feed-sub', textContent: what })),
+        el('span', { class: 'help-out', 'aria-hidden': 'true', textContent: '↗' }))))));
 }
 
 function openHostSheet(sites, onCreated) {

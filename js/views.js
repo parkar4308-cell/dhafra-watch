@@ -12,6 +12,7 @@ import {
   ensureContributor, openSitePickerSheet, openConfirmCleanSheet, openExportSheet, attachInatOverlay,
 } from './views-shared.js';
 import { fetchNearbyWaste, nearestByKind, WASTE_KINDS } from './nearby.js';
+import { PLACE_KINDS, filterPlaces, orderPlaces, directionsUrl as placeDirections, mapHash, placeFacts, terrainSvg, loadPlaces, distanceKm as placeKm } from './places.js';
 
 const go = hash => { location.hash = hash; };
 
@@ -69,6 +70,62 @@ async function silentGpsUpgrade(onUpgrade) {
 }
 
 // ---------- 1. Home: Site-first dashboard (renders without GPS or sign-in) ----------
+
+// ---------- Places to go: swipeable camping and hiking row (Home) ----------
+function placesSection() {
+  const chips = el('div', { class: 'chips chips-scroll', role: 'group', 'aria-label': 'Place type' });
+  const row = el('ul', { class: 'place-row', 'aria-label': 'Places to go' });
+  let kind = 'all';
+  let places = [];
+  const draw = () => {
+    const here = state.lastFix ? { lat: state.lastFix.lat, lng: state.lastFix.lng } : null;
+    const shown = orderPlaces(filterPlaces(places, { kind }), here);
+    row.replaceChildren(...shown.map(p => {
+      const dir = placeDirections(p);
+      const art = el('div', { class: 'place-art' });
+      art.innerHTML = terrainSvg(p.terrain);
+      return el('li', { class: 'place-card' },
+        art,
+        el('div', { class: 'place-body' },
+          el('div', { class: 'place-tags' },
+            el('span', { class: 'place-kind', textContent: p.kind === 'trail' ? 'Hiking' : 'Camping' }),
+            p.status === 'check' ? el('span', { class: 'place-check', textContent: 'Check rules first' }) : null),
+          el('h3', { textContent: p.name }),
+          el('p', { class: 'sub', textContent: p.emirate + (here ? ` · ${Math.round(placeKm(here, p))} km away` : '') }),
+          el('p', { class: 'place-facts', textContent: placeFacts(p).join(' · ') }),
+          p.rules ? el('p', { class: 'place-rules', textContent: p.rules }) : null,
+          el('div', { class: 'place-actions' },
+            el('a', { class: 'btn btn-outline btn-sm', href: mapHash(p), textContent: 'Open on map' }),
+            dir
+              ? el('a', { class: 'btn btn-quiet btn-sm', href: dir, target: '_blank', rel: 'noopener noreferrer', textContent: 'Directions' })
+              : el('span', { class: 'place-approx', textContent: 'Approximate location' })),
+          el('a', { class: 'place-src', href: p.source, target: '_blank', rel: 'noopener noreferrer', textContent: 'Source' })));
+    }));
+    row.scrollLeft = 0;
+  };
+  PLACE_KINDS.forEach(([v, t]) => {
+    const b = el('button', { textContent: t, 'aria-pressed': String(v === kind) });
+    b.onclick = () => { kind = v; chips.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); draw(); };
+    chips.append(b);
+  });
+  loadPlaces().then(list => { places = list; draw(); }).catch(() => {
+    row.replaceChildren(el('li', { class: 'empty', textContent: 'Places could not load. Check your signal.' }));
+  });
+  return el('section', {},
+    el('div', { class: 'section-hd' }, el('h2', { textContent: 'Places to go' })),
+    el('p', { class: 'sub', style: 'padding:0 16px', textContent: 'Camping spots and official trails. Closed, banned and dangerous places are left out. Leave every pitch as you found it.' }),
+    chips,
+    row);
+}
+
+function helpBanner() {
+  return el('a', { class: 'help-banner', href: '#/help' },
+    el('div', {},
+      el('strong', { textContent: 'Help scientists name UAE wildlife' }),
+      el('div', { class: 'sub', textContent: 'Thousands of UAE photos are waiting for an ID, and night-sky counts need you.' })),
+    el('span', { style: 'color:var(--sea);font-weight:500', textContent: '>' }));
+}
+
 export async function home() {
   if (!configured()) return notReady();
   setTopbar({ title: 'Dhafra Watch', right: roleTopbarPill(null) });
@@ -199,7 +256,7 @@ export async function home() {
       })),
     el('span', { style: 'color:var(--sea);font-weight:500', textContent: '>' }));
 
-  render(el('div', {}, siteStrip, stats, sharedTotal, cleanHereSection, reqBanner, siteFeedSection, passportStrip));
+  render(el('div', {}, siteStrip, stats, sharedTotal, cleanHereSection, reqBanner, siteFeedSection, placesSection(), helpBanner(), passportStrip));
 
   silentGpsUpgrade(near => {
     if (near && location.hash === '#/') home();
@@ -307,7 +364,18 @@ export async function publicMap() {
   const inatSlot = el('div', {});
   render(el('div', {}, chips, mapNode, el('div', { class: 'map-tools' }, meBtn, gpsLine), inatSlot, cardSlot));
 
-  const m = leafletMap(mapNode, state.lastFix ? [state.lastFix.lat, state.lastFix.lng] : [23.85, 53.35], state.lastFix ? 15 : 8);
+  // "Open on map" from a place card: #/map?lat=..&lng=..&place=slug
+  const q = new URLSearchParams((location.hash.split('?')[1]) || '');
+  const focus = q.has('lat') && q.has('lng') ? { lat: Number(q.get('lat')), lng: Number(q.get('lng')), slug: q.get('place') } : null;
+  const startAt = focus ? [focus.lat, focus.lng] : state.lastFix ? [state.lastFix.lat, state.lastFix.lng] : [23.85, 53.35];
+  const m = leafletMap(mapNode, startAt, focus ? 12 : state.lastFix ? 15 : 8);
+  if (m && focus && Number.isFinite(focus.lat)) {
+    loadPlaces().then(list => {
+      const p = list.find(x => x.slug === focus.slug);
+      L.circleMarker([focus.lat, focus.lng], { radius: 10, color: '#17201D', weight: 3, fillColor: '#B7791F', fillOpacity: 1 })
+        .addTo(m).bindPopup(p ? `${p.name}${p.approx ? '<br>Approximate location' : ''}` : 'Place').openPopup();
+    }).catch(() => {});
+  }
   const siteLayer = m ? L.layerGroup().addTo(m) : null;
   // Live iNaturalist animals in view (all of Animalia); our saved copy is the offline fallback.
   const inatLive = attachInatOverlay({ m, cardSlot, fallback: inat, isOn: () => filter === 'inat' || filter === 'sighting' || filter === 'all' });
@@ -379,7 +447,7 @@ export async function publicMap() {
     }
   }
   meBtn.onclick = () => locate(false);
-  if (navigator.permissions?.query) {
+  if (!focus && navigator.permissions?.query) {
     navigator.permissions.query({ name: 'geolocation' }).then(p => { if (p.state === 'granted') locate(true); }).catch(() => {});
   }
 

@@ -1,6 +1,7 @@
 import * as V from './views.js';
 import * as VE from './views-events.js';
 import * as VR from './views-research.js';
+import * as VH from './views-help.js';
 import * as D from './data.js';
 import { say, closeSheet, friendlyError } from './ui.js';
 import { state } from './views-shared.js';
@@ -9,7 +10,8 @@ const routes = [
   [/^#\/?$/, () => V.home(), 'home'],
   [/^#\/sites$/, () => V.pickSite(), 'home'],
   [/^#\/site\/([a-z0-9-]+)$/, m => V.site(m[1]), 'home'],
-  [/^#\/map$/, () => V.publicMap(), 'map'],
+  [/^#\/map(?:\?.*)?$/, () => V.publicMap(), 'map'],
+  [/^#\/help$/, () => VH.helpResearch(), 'home'],
   [/^#\/add(?:\?.*)?$/, () => V.add(), 'add'],
   [/^#\/events$/, () => VE.eventsView(), 'events'],
   [/^#\/passport$/, () => V.passport(), 'passport'],

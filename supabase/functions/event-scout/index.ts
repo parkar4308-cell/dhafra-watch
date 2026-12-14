@@ -52,6 +52,23 @@ function parseIcsEvents(icsText: string, sourceFeed: string) {
   }).filter((e) => e.title);
 }
 
+// WordPress-style RSS news feeds (UAE NGOs announce clean-ups as posts). The date comes from the text later.
+function parseRssItems(xml: string, sourceFeed: string) {
+  const strip = (v: string) => v.replace(/<!\[CDATA\[|\]\]>/g, '').replace(/<[^>]+>/g, ' ').replace(/&#\d+;|&[a-z]+;/g, ' ').replace(/\s+/g, ' ').trim();
+  const items = xml.split(/<item[\s>]/i).slice(1, 16);
+  return items.map((b) => {
+    const get = (tag: string) => (b.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`, 'i')) || [])[1] || '';
+    return {
+      title: strip(get('title')).slice(0, 160),
+      starts_at: '',
+      location_text: '',
+      description: strip(get('description')).slice(0, 400),
+      source_url: strip(get('link')) || `${sourceFeed}#${strip(get('guid'))}`,
+      published: strip(get('pubDate')),
+    };
+  }).filter((e) => e.title);
+}
+
 async function geminiJson(prompt: string, schema: unknown, imageB64?: string) {
   const apiKey = Deno.env.get('GEMINI_API_KEY');
   if (!apiKey) return null;
@@ -96,8 +113,9 @@ async function geminiJson(prompt: string, schema: unknown, imageB64?: string) {
 
 // Only event pages from known organisers are fetched (no arbitrary URLs: SSRF and cost).
 // Extra hosts can be added with the EVENT_URL_ALLOWLIST secret (comma separated).
-const DEFAULT_HOSTS = ['lu.ma', 'luma.com', 'eventbrite.com', 'eventbrite.ae', 'emiratesnature.org',
-  'ead.gov.ae', 'tadweer.ae', 'dewa.gov.ae', 'goumbook.com', 'theclimatetribe.org'];
+const DEFAULT_HOSTS = ['lu.ma', 'luma.com', 'eventbrite.com', 'eventbrite.ae',
+  'volunteers.ae', 'leadersofchange.ae', 'emiratesnaturewwf.ae', 'ead.gov.ae', 'eeg-uae.org', 'azraqme.org',
+  'tadweer.ae', 'dewa.gov.ae', 'goumbook.com', 'uaeyearof.ae', 'theclimatetribe.org'];
 function allowedHost(raw: string): boolean {
   let host = '';
   try {
@@ -217,7 +235,20 @@ ${pageText ? `Web page text: ${pageText}` : 'Extract details from the attached e
         const res = await fetch(url, { signal: AbortSignal.timeout(5000) }).catch(() => null);
         if (!res?.ok) continue;
         const txt = await res.text();
-        if (txt.includes('BEGIN:VEVENT')) candidates.push(...parseIcsEvents(txt, url));
+        const now = Date.now();
+        if (txt.includes('BEGIN:VEVENT')) {
+          // Luma feeds return the whole history: keep only events that have not started yet.
+          candidates.push(...parseIcsEvents(txt, url).filter((e) => {
+            const iso = parseIcsDate(e.starts_at);
+            return iso && Date.parse(iso) > now;
+          }));
+        } else if (/<rss|<channel/i.test(txt)) {
+          // News posts from the last 60 days; Gemini decides if one announces a dated event.
+          candidates.push(...parseRssItems(txt, url).filter((e) => {
+            const t = Date.parse(e.published);
+            return !Number.isNaN(t) && now - t < 60 * 86_400_000;
+          }));
+        }
       }
       if (!candidates.length) {
         return new Response(JSON.stringify({ inserted: 0, scanned: 0 }), { status: 200, headers });
@@ -235,6 +266,7 @@ ${pageText ? `Web page text: ${pageText}` : 'Extract details from the attached e
                 is_environment_event: { type: 'BOOLEAN' },
                 category: { type: 'STRING', enum: ['cleanup', 'wildlife', 'camping', 'restoration', 'other'] },
                 site_slug: { type: 'STRING', nullable: true },
+                starts_at: { type: 'STRING', nullable: true },
               },
               required: ['index', 'is_environment_event', 'category'],
             },
@@ -244,7 +276,7 @@ ${pageText ? `Web page text: ${pageText}` : 'Extract details from the attached e
       };
 
       const verdict = await geminiJson(
-        `Filter these UAE/Al Dhafra event candidates. Keep ONLY genuine environmental volunteering, clean-up, wildlife, or leave-no-trace camping events:\n${JSON.stringify(candidates.map((c, index) => ({ index, title: c.title, location: c.location_text, description: c.description })))}`,
+        `Filter these UAE/Al Dhafra event candidates. Keep ONLY genuine environmental volunteering, clean-up, wildlife, or leave-no-trace camping events that people can attend. News articles, reports and opinion pieces are NOT events. For each kept item give starts_at as ISO-8601 with +04:00 only if the date is stated; otherwise null. Today is ${new Date().toISOString().slice(0, 10)}.\n${JSON.stringify(candidates.map((c, index) => ({ index, title: c.title, starts_at: c.starts_at || null, location: c.location_text, description: c.description })))}`,
         batchSchema,
       );
 
@@ -255,9 +287,10 @@ ${pageText ? `Web page text: ${pageText}` : 'Extract details from the attached e
       for (const item of verdict?.kept || []) {
         if (!item.is_environment_event) continue;
         const src = candidates[item.index];
-        if (!src || !src.starts_at) continue;
-        const startsAtIso = parseIcsDate(src.starts_at);
-        if (!startsAtIso) continue;
+        if (!src) continue;
+        const startsAtIso = parseIcsDate(src.starts_at || item.starts_at || '');
+        // Never import an event without a date or one that has already happened.
+        if (!startsAtIso || Date.parse(startsAtIso) < Date.now()) continue;
         const { error } = await admin.from('events').upsert({
           site_id: item.site_slug ? siteBySlug.get(item.site_slug) || null : null,
           title: src.title.slice(0, 120),
