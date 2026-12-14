@@ -1,110 +1,670 @@
-import { el, say, render, busy, fmtWhen } from './ui.js';
+// Core camper screens: Home (#/), Site Detail (#/site/:slug), Public Map (#/map),
+// Add Capture (#/add), Check-in (#/checkin/:slug), Check-out (#/checkout) + Result, Start (#/start), Passport (#/passport).
+import { el, say, render, busy, setTopbar, typeBadge, statusPill, relTime, fmtWhen, friendlyError } from './ui.js';
 import { takePhoto } from './camera.js';
 import { getFix } from './geo.js';
 import * as D from './data.js';
-import { configured, DATASET_NAME } from './config.js';
+import { AI_ENABLED, configured } from './config.js';
 import { summarise, label } from './passport.js';
-import { buildCsv } from './export.js';
-
-const COLORS = { litter: '#B7791F', sighting: '#2F6B3F', inat: '#0E5A6E' };
-const LITTER = [['plastic', 'Plastic'], ['fishing_net_or_line', 'Net or line'], ['cans_or_metal', 'Cans, metal'], ['glass', 'Glass'], ['charcoal_or_food', 'Charcoal, food'], ['other_litter', 'Other']];
-const GROUPS = [['bird', 'Bird'], ['reptile', 'Reptile'], ['mammal', 'Mammal'], ['marine', 'Marine'], ['insect', 'Insect'], ['plant', 'Plant'], ['other', 'Other']];
-
-let lastFix = null;
-export const state = { site: null };
+import {
+  COLORS, LITTER, GROUPS, state, setActiveSiteSlug, roleTopbarPill,
+  leafletMap, dot, sensitiveCellLayer, recordLabel, rankOpenLitter,
+  ensureContributor, openSitePickerSheet, openConfirmCleanSheet, openExportSheet,
+} from './views-shared.js';
+import { fetchNearbyWaste, nearestByKind, WASTE_KINDS } from './nearby.js';
 
 const go = hash => { location.hash = hash; };
-const notReady = () => render(el('div', { class: 'pad stack' },
-  el('h1', { textContent: 'Almost ready' }),
-  el('p', { class: 'sub', textContent: 'This copy of the app is not connected to its database yet.' })));
+const fmtDist = m => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`);
+const directionsUrl = p => `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`;
+const notReady = () => {
+  setTopbar({ title: 'Dhafra Watch' });
+  render(el('div', { class: 'pad stack' },
+    el('h1', { textContent: 'Almost ready' }),
+    el('p', { class: 'sub', textContent: 'This copy of the app is not connected to its database yet.' })));
+};
 
-function leafletMap(node, center = [23.6, 53.4], zoom = 8) {
-  const m = L.map(node, { zoomControl: false, attributionControl: true }).setView(center, zoom);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '&copy; OpenStreetMap contributors' }).addTo(m);
-  setTimeout(() => m.invalidateSize(), 50);
-  return m;
+async function silentGpsUpgrade(onUpgrade) {
+  if (!navigator.geolocation || !navigator.permissions?.query) return;
+  try {
+    const perm = await navigator.permissions.query({ name: 'geolocation' });
+    if (perm.state !== 'granted') return;
+    const fix = await getFix({ timeoutMs: 4000, goodEnoughM: 40 });
+    state.lastFix = fix;
+    const near = await D.nearestSite(fix).catch(() => null);
+    if (near && near.slug !== state.siteSlug) {
+      setActiveSiteSlug(near.slug);
+      onUpgrade(near);
+    } else {
+      onUpgrade(null);
+    }
+  } catch (_e) { /* keep instant default */ }
 }
-const dot = (lat, lng, color, r = 7) => L.circleMarker([lat, lng], { radius: r, color: '#EEF0EA', weight: 2, fillColor: color, fillOpacity: 0.95 });
 
-async function needPerson(next) {
-  const p = await D.profile().catch(() => null);
-  if (!p || !p.consent_at) { go('#/start?next=' + encodeURIComponent(next)); return null; }
-  return p;
-}
-
-// ---------- Site (home): found by GPS, no QR needed ----------
+// ---------- 1. Home: Site-first dashboard (renders without GPS or sign-in) ----------
 export async function home() {
   if (!configured()) return notReady();
-  const status = el('p', { class: 'sub', textContent: 'Finding where you are…' });
-  render(el('div', { class: 'pad stack' }, el('div', { class: 'eyebrow', textContent: 'Dhafra Watch' }), el('h1', { textContent: 'Your site' }), status));
-  try {
-    lastFix = await getFix();
-  } catch (e) {
-    return pickSite(e.message);
-  }
-  const near = await D.nearestSite(lastFix).catch(() => null);
-  if (near) return go('#/site/' + near.slug);
-  const name = el('input', { type: 'text', maxLength: 40, placeholder: 'Mirfa beach, north end', autocomplete: 'off' });
-  const startBtn = el('button', { class: 'btn btn-primary', textContent: 'Start a spot here' });
-  startBtn.onclick = async () => {
-    if (!(await needPerson('#/'))) return;
-    const undo = busy(startBtn, 'Starting…');
-    try {
-      const s = await D.createSpot(lastFix, name.value);
-      go('#/site/' + s.slug);
-    } catch (e) { undo(); say(e.message); }
-  };
-  render(el('div', {},
-    el('div', { class: 'pad stack' },
-      el('div', { class: 'eyebrow', textContent: `GPS ±${Math.round(lastFix.accuracy)} m` }),
-      el('h1', { textContent: 'No site here yet' }),
-      el('p', { class: 'sub', textContent: 'Start one where you stand. Anyone who comes here later adds to the same record.' }),
-      el('label', { class: 'field' }, 'Name this spot', name)),
-    el('div', { class: 'actions' }, startBtn,
-      el('a', { class: 'btn btn-quiet', href: '#/sites', textContent: 'Pick a site from the list' }))));
+  setTopbar({ title: 'Dhafra Watch', right: roleTopbarPill(null) });
+
+  const [profile, sites, pubAll, inat, trip, ledger] = await Promise.all([
+    D.profile().catch(() => null),
+    D.siteList().catch(() => []),
+    D.publicRecords().catch(() => []),
+    D.inatRecords().catch(() => []),
+    D.openTrip().catch(() => null),
+    D.myLedger().catch(() => []),
+  ]);
+
+  setTopbar({ title: 'Dhafra Watch', right: roleTopbarPill(profile) });
+
+  let chosen = sites.find(s => s.slug === state.siteSlug) || sites[0] || { slug: 'mirfa-beach', name_en: 'Mirfa beach', kind: 'beach' };
+  if (chosen.slug && chosen.slug !== state.siteSlug) setActiveSiteSlug(chosen.slug);
+
+  const [sum, requests] = await Promise.all([
+    D.siteSummary(chosen.slug).catch(() => null),
+    chosen.id ? D.listObservationRequests(chosen.id).catch(() => []) : Promise.resolve([]),
+  ]);
+
+  const activeSite = sum?.site || chosen;
+  const siteReports = pubAll.filter(r => r.site_id === activeSite.id);
+  const nt = sum?.notrace_30d || {};
+  const cleanExits = nt.pass || 0;
+
+  // Site selector line
+  const distText = state.lastFix && activeSite.lat != null && typeof window.distanceKm === 'function'
+    ? `${window.distanceKm(state.lastFix, activeSite).toFixed(1)} km away · `
+    : '';
+  const pinSvg = el('span', { innerHTML: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/></svg>' });
+
+  const siteStrip = el('div', { class: 'site-strip' },
+    el('button', {
+      class: 'site-picker-btn',
+      onclick: () => openSitePickerSheet(() => home()),
+    },
+    el('span', { class: 'site-picker-name' }, pinSvg, el('span', { textContent: activeSite.name_en })),
+    el('span', { class: 'site-picker-change', textContent: 'Change site >' })),
+    el('p', { class: 'site-meta-line', textContent: `${distText}One site record: litter and wildlife` }),
+    el('div', { style: 'margin-top:12px' },
+      trip
+        ? el('a', { class: 'btn btn-primary', href: '#/add', textContent: `Add a record at ${activeSite.name_en}` })
+        : el('a', { class: 'btn btn-primary', href: '#/checkin/' + activeSite.slug, textContent: `Check in at ${activeSite.name_en}` })));
+
+  // 3-up live counts + shared monthly site total
+  const stats = el('div', { class: 'stats' },
+    el('div', {}, el('div', { class: 'num c-litter', textContent: sum?.open_litter ?? siteReports.filter(r => r.kind === 'litter' && r.status !== 'closed').length }), el('div', { class: 'lab', textContent: 'open litter' })),
+    el('div', {}, el('div', { class: 'num c-wild', textContent: sum?.sightings_30d ?? siteReports.filter(r => r.kind === 'sighting').length }), el('div', { class: 'lab', textContent: 'sightings 30d' })),
+    el('div', {}, el('div', { class: 'num', textContent: cleanExits }), el('div', { class: 'lab', textContent: 'clean exits' })));
+  const sharedTotal = el('div', { class: 'stats-note', textContent: `${activeSite.name_en}: ${cleanExits} clean exit${cleanExits === 1 ? '' : 's'} this month` });
+
+  // Clean here first (rank.js)
+  const siteRanked = rankOpenLitter(siteReports, inat);
+  const areaRanked = siteRanked.length ? siteRanked : rankOpenLitter(pubAll, inat);
+  const siteNameById = Object.fromEntries(sites.map(s => [s.id, s.name_en]));
+
+  const cleanHereSection = el('section', {},
+    el('div', { class: 'section-hd' },
+      el('h2', { textContent: 'Clean here first' }),
+      el('a', { href: '#/map', textContent: 'View priority map >' })),
+    areaRanked.length
+      ? el('ul', { class: 'list' }, areaRanked.slice(0, 2).map((r, i) => el('li', {},
+          el('button', {
+            class: 'rank-item',
+            onclick: () => openConfirmCleanSheet(r, siteNameById[r.site_id] || activeSite.name_en, () => home()),
+          },
+          el('span', { class: 'rank-num', textContent: `${i + 1}.` }),
+          typeBadge('litter'),
+          el('div', { class: 'feed-main' },
+            el('div', { class: 'feed-title-text', style: 'font-weight:500', textContent: r.title }),
+            el('div', {
+              class: 'feed-sub',
+              textContent: `${r.near} wildlife sighting${r.near === 1 ? '' : 's'} within 5 km${r.km != null ? ` (${r.km.toFixed(1)} km)` : ''}`,
+            })),
+          statusPill(r.status)))))
+      : el('p', { class: 'empty', textContent: 'No open litter reported at this site yet.' }));
+
+  // Optional active observation request banner
+  const reqBanner = requests[0]
+    ? el('a', {
+        class: 'note',
+        href: '#/add?kind=sighting',
+        style: 'display:block;text-decoration:none;color:var(--ink)',
+      },
+      el('strong', { textContent: `Researcher request: ${requests[0].title}` }),
+      el('div', { class: 'sub', textContent: requests[0].instructions || 'Tap to log a sighting here.' }))
+    : null;
+
+  // Unified Site record feed
+  const feedRows = await Promise.all(siteReports.slice(0, 5).map(async r => {
+    const thumbUrl = !r.is_sensitive && r.photo_path ? await D.photoUrl(r.photo_path).catch(() => null) : null;
+    const thumbEl = thumbUrl
+      ? el('img', { class: 'thumb', src: thumbUrl, alt: '' })
+      : el('div', { class: 'thumb', textContent: r.kind === 'litter' ? 'L' : 'A' });
+    return el('li', {},
+      el('button', {
+        class: 'feed-row',
+        onclick: () => openConfirmCleanSheet(r, activeSite.name_en, () => home()),
+      },
+      thumbEl,
+      el('div', { class: 'feed-main' },
+        el('div', { class: 'feed-title' }, typeBadge(r.kind), el('span', { class: 'feed-title-text', textContent: recordLabel(r) })),
+        el('div', { class: 'feed-sub', textContent: `${r.is_sensitive ? 'Area only · ' : ''}${relTime(r.observed_at)}` })),
+      el('div', { class: 'feed-end' }, statusPill(r.status))));
+  }));
+
+  const siteFeedSection = el('section', {},
+    el('div', { class: 'section-hd' },
+      el('h2', { textContent: 'Site record' }),
+      el('a', { href: '#/site/' + activeSite.slug, textContent: 'Site page >' })),
+    feedRows.length
+      ? el('ul', { class: 'list' }, feedRows)
+      : el('p', { class: 'empty', textContent: 'No reports here yet. Tap + Add to log the first litter item or sighting.' }));
+
+  // Passport strip
+  const pass = summarise(ledger);
+  const passportStrip = el('a', { class: 'passport-strip', href: '#/passport' },
+    el('div', {},
+      el('strong', { textContent: profile ? `${pass.points} pts` : 'Your impact passport' }),
+      el('div', {
+        class: 'sub',
+        textContent: profile
+          ? `${pass.streakWeeks} week${pass.streakWeeks === 1 ? '' : 's'} running · Next: ${pass.nextGoal}`
+          : 'Log litter, wildlife, clean exits & events in one place',
+      })),
+    el('span', { style: 'color:var(--sea);font-weight:500', textContent: '>' }));
+
+  render(el('div', {}, siteStrip, stats, sharedTotal, cleanHereSection, reqBanner, siteFeedSection, passportStrip));
+
+  silentGpsUpgrade(near => {
+    if (near && location.hash === '#/') home();
+  });
 }
 
-export async function pickSite(reason) {
-  if (!configured()) return notReady();
-  const sites = await D.siteList().catch(() => []);
-  render(el('div', {},
-    el('div', { class: 'pad stack' },
-      el('h1', { textContent: 'Pick a site' }),
-      reason ? el('p', { class: 'sub', textContent: reason + ' Trips logged without GPS get "needs a check".' }) : null),
-    el('ul', { class: 'list', style: 'margin-top:16px' },
-      sites.map(s => el('li', {}, el('a', { href: '#/site/' + s.slug }, el('span', { textContent: s.name_en }), el('span', { class: 'meta', textContent: s.kind })))))));
-}
-
+// ---------- Dedicated Site Detail (#/site/:slug) ----------
 export async function site(slug) {
   if (!configured()) return notReady();
-  const sum = await D.siteSummary(slug).catch(() => null);
-  if (!sum) return render(el('div', { class: 'empty', textContent: 'That site was not found.' }));
-  state.site = sum.site;
+  setActiveSiteSlug(slug);
+  const [sum, profile, pub, inat, sites] = await Promise.all([
+    D.siteSummary(slug).catch(() => null),
+    D.profile().catch(() => null),
+    D.publicRecords().catch(() => []),
+    D.inatRecords().catch(() => []),
+    D.siteList().catch(() => []),
+  ]);
+  if (!sum) {
+    setTopbar({ title: 'Site', back: '#/' });
+    return render(el('div', { class: 'empty', textContent: 'That site was not found.' }));
+  }
+
+  setTopbar({ title: sum.site.name_en, back: '#/', right: roleTopbarPill(profile) });
   const trip = await D.openTrip().catch(() => null);
+  const requests = await D.listObservationRequests(sum.site.id).catch(() => []);
+  const siteReports = pub.filter(r => r.site_id === sum.site.id);
   const nt = sum.notrace_30d || {};
-  const mapNode = el('div', { class: 'map', role: 'img', 'aria-label': 'Map of public records at this site' });
+  const mapNode = el('div', { class: 'map', role: 'img', 'aria-label': 'Site public map' });
+
   const checkBtn = trip
     ? el('a', { class: 'btn btn-primary', href: '#/checkout', textContent: 'Check out of your trip' })
-    : el('a', { class: 'btn btn-primary', href: '#/checkin/' + slug, textContent: 'Check in here' });
+    : el('a', { class: 'btn btn-primary', href: '#/checkin/' + slug, textContent: `Check in at ${sum.site.name_en}` });
+
+  const ranked = rankOpenLitter(siteReports, inat);
+
   render(el('div', {},
-    el('div', { class: 'pad' },
-      el('div', { class: 'eyebrow', textContent: lastFix ? "You're at this site" : 'Site' }),
-      el('h1', { style: 'margin-top:6px', textContent: sum.site.name_en }),
-      el('p', { class: 'sub', textContent: sum.site.kind === 'other' ? 'Spot started by a visitor' : 'Al Dhafra' })),
-    el('div', { style: 'margin-top:14px' }, mapNode),
-    el('div', { class: 'stats' },
+    mapNode,
+    el('div', { class: 'stats', style: 'margin-top:0' },
       el('div', {}, el('div', { class: 'num c-litter', textContent: sum.open_litter }), el('div', { class: 'lab', textContent: 'open litter' })),
-      el('div', {}, el('div', { class: 'num c-wild', textContent: sum.sightings_30d }), el('div', { class: 'lab', textContent: 'sightings, 30 days' })),
-      el('div', {}, el('div', { class: 'num', textContent: nt.pass || 0 }), el('div', { class: 'lab', textContent: 'clean exits, 30 days' }))),
-    el('div', { class: 'actions' }, checkBtn, el('a', { class: 'btn btn-quiet', href: '#/sites', textContent: 'Not this site? Pick another' }))));
-  const m = leafletMap(mapNode, [sum.site.lat, sum.site.lng], 14);
-  L.circle([sum.site.lat, sum.site.lng], { radius: sum.site.radius_m, color: '#0E5A6E', weight: 1.5, fill: false, dashArray: '4 6' }).addTo(m);
-  (await D.sitePublicRecords(sum.site.id).catch(() => [])).forEach(r => dot(r.lat, r.lng, COLORS[r.kind]).bindPopup(r.label || r.litter_type || r.taxon_group).addTo(m));
+      el('div', {}, el('div', { class: 'num c-wild', textContent: sum.sightings_30d }), el('div', { class: 'lab', textContent: 'sightings 30d' })),
+      el('div', {}, el('div', { class: 'num', textContent: nt.pass || 0 }), el('div', { class: 'lab', textContent: 'clean exits' }))),
+    el('div', { class: 'actions' }, checkBtn),
+    sum.site.rules_note ? el('div', { class: 'note' }, el('strong', { textContent: 'Camping & site rules: ' }), el('span', { textContent: sum.site.rules_note })) : null,
+    requests.length ? el('div', { class: 'note' }, el('strong', { textContent: `Researcher request: ${requests[0].title}` }), el('div', { class: 'sub', textContent: requests[0].instructions || '' })) : null,
+    ranked.length ? el('div', { class: 'section-hd' }, el('h2', { textContent: 'Clean here first' })) : null,
+    ranked.length ? el('ul', { class: 'list' }, ranked.slice(0, 3).map((r, i) => el('li', {},
+      el('button', { class: 'rank-item', onclick: () => openConfirmCleanSheet(r, sum.site.name_en, () => site(slug)) },
+        el('span', { class: 'rank-num', textContent: `${i + 1}.` }),
+        typeBadge('litter'),
+        el('div', { class: 'feed-main' },
+          el('div', { class: 'feed-title-text', textContent: r.title }),
+          el('div', { class: 'feed-sub', textContent: `${r.near} sightings within 5 km` })),
+        statusPill(r.status))))) : null,
+    el('div', { class: 'section-hd' }, el('h2', { textContent: 'All site records' })),
+    siteReports.length
+      ? el('ul', { class: 'list' }, siteReports.map(r => el('li', {},
+          el('button', { class: 'feed-row', onclick: () => openConfirmCleanSheet(r, sum.site.name_en, () => site(slug)) },
+            typeBadge(r.kind),
+            el('div', { class: 'feed-main' },
+              el('div', { class: 'feed-title-text', textContent: recordLabel(r) }),
+              el('div', { class: 'feed-sub', textContent: `${r.is_sensitive ? 'Area only · ' : ''}${relTime(r.observed_at)}` })),
+            statusPill(r.status)))))
+      : el('p', { class: 'empty', textContent: 'No reports here yet.' })));
+
+  const m = leafletMap(mapNode, [sum.site.lat, sum.site.lng], 13);
+  if (m) {
+    L.circle([sum.site.lat, sum.site.lng], { radius: sum.site.radius_m, color: '#0E5A6E', weight: 1.5, fill: false, dashArray: '4 6' }).addTo(m);
+    siteReports.forEach(r => {
+      if (r.blur_level === 'cell_0_2deg') sensitiveCellLayer(r.lat, r.lng).addTo(m);
+      else dot(r.lat, r.lng, COLORS[r.kind]).on('click', () => openConfirmCleanSheet(r, sum.site.name_en, () => site(slug))).addTo(m);
+    });
+  }
 }
 
-// ---------- Start: name and consent ----------
+export async function pickSite() {
+  await home();
+  openSitePickerSheet(() => home());
+}
+
+// ---------- 2. Public Map (#/map) ----------
+export async function publicMap() {
+  if (!configured()) return notReady();
+
+  const [sites, pub, inat] = await Promise.all([
+    D.siteList().catch(() => []),
+    D.publicRecords().catch(() => []),
+    D.inatRecords().catch(() => []),
+  ]);
+  const siteNameById = Object.fromEntries(sites.map(s => [s.id, s.name_en]));
+
+  const csvBtn = el('button', {
+    class: 'top-pill',
+    textContent: 'CC BY CSV',
+    onclick: () => openExportSheet({ rows: pub, exact: false, siteNames: siteNameById }),
+  });
+  setTopbar({ title: 'Map', right: csvBtn });
+
+  let filter = 'all';
+  const chips = el('div', { class: 'chips chips-scroll' });
+  const mapNode = el('div', { class: 'map tall', role: 'img', 'aria-label': 'Public map' });
+  const cardSlot = el('div', {});
+  const gpsLine = el('span', { class: 'gps-line', textContent: 'Find bins, recycling and records near you.' });
+  const meBtn = el('button', { class: 'btn btn-outline btn-sm', textContent: 'Near me' });
+
+  render(el('div', {}, chips, mapNode, el('div', { class: 'map-tools' }, meBtn, gpsLine), cardSlot));
+
+  const m = leafletMap(mapNode, state.lastFix ? [state.lastFix.lat, state.lastFix.lng] : [23.85, 53.35], state.lastFix ? 15 : 8);
+  const siteLayer = m ? L.layerGroup().addTo(m) : null;
+  const pinLayer = m ? L.layerGroup().addTo(m) : null;
+  const wasteLayer = m ? L.layerGroup().addTo(m) : null;
+  const meLayer = m ? L.layerGroup().addTo(m) : null;
+  let waste = [];
+  let here = null;
+
+  function showNearestCard() {
+    if (!here) return;
+    const best = nearestByKind(waste, here);
+    const row = kind => {
+      const p = best[kind];
+      if (!p) return null;
+      const extra = p.accepts?.length ? ` (${p.accepts.slice(0, 3).join(', ')})` : '';
+      return el('li', { class: 'near-row' },
+        el('span', { class: 'dot', style: 'background:' + WASTE_KINDS[kind].color }),
+        el('span', { style: 'flex:1' }, `${WASTE_KINDS[kind].label}${p.name ? ': ' + p.name : ''}${extra}`),
+        el('a', { href: directionsUrl(p), target: '_blank', rel: 'noopener noreferrer', textContent: fmtDist(p.distance) }));
+    };
+    const rows = ['bin', 'recycling', 'centre', 'disposal'].map(row).filter(Boolean);
+    cardSlot.replaceChildren(el('div', { class: 'map-card stack' },
+      el('strong', { textContent: 'Closest to you' }),
+      rows.length
+        ? el('ul', { class: 'near-list' }, rows)
+        : el('p', { class: 'sub', textContent: 'No bins or recycling are mapped near here on OpenStreetMap yet.' }),
+      el('p', { class: 'sub', style: 'font-size:12px', textContent: 'Bins and recycling: OpenStreetMap contributors. Tap a distance for directions.' })));
+  }
+
+  function drawWaste() {
+    if (!wasteLayer) return;
+    wasteLayer.clearLayers();
+    if (filter !== 'all' && filter !== 'waste') return;
+    waste.forEach(p => {
+      const k = WASTE_KINDS[p.kind];
+      const r = p.kind === 'centre' ? 9 : p.kind === 'bin' ? 4 : 6;
+      dot(p.lat, p.lng, k.color, r)
+        .bindPopup(`${k.label}${p.name ? ': ' + p.name : ''}${p.accepts.length ? '<br>' + p.accepts.join(', ') : ''}${p.hours ? '<br>' + p.hours : ''}`)
+        .addTo(wasteLayer);
+    });
+  }
+
+  async function locate(quiet = false) {
+    if (!m) return;
+    const undo = quiet ? null : busy(meBtn, 'Finding you…');
+    try {
+      const fix = await getFix({ timeoutMs: 8000, goodEnoughM: 20 });
+      state.lastFix = fix;
+      here = { lat: fix.lat, lng: fix.lng };
+      meLayer.clearLayers();
+      L.circle([fix.lat, fix.lng], { radius: fix.accuracy, color: '#0E5A6E', weight: 1, fillOpacity: 0.1 }).addTo(meLayer);
+      L.circleMarker([fix.lat, fix.lng], { radius: 8, color: '#FFFFFF', weight: 3, fillColor: '#0E5A6E', fillOpacity: 1 }).addTo(meLayer);
+      m.setView([fix.lat, fix.lng], 16);
+      gpsLine.textContent = `You are here, GPS ±${Math.round(fix.accuracy)} m`;
+      gpsLine.classList.toggle('gps-poor', fix.accuracy > 100);
+      try {
+        waste = await fetchNearbyWaste(fix.lat, fix.lng);
+        drawWaste();
+        showNearestCard();
+      } catch (e) {
+        say(friendlyError(e));
+      }
+    } catch (e) {
+      if (!quiet) say(e.message);
+    } finally {
+      if (undo) undo();
+    }
+  }
+  meBtn.onclick = () => locate(false);
+  if (navigator.permissions?.query) {
+    navigator.permissions.query({ name: 'geolocation' }).then(p => { if (p.state === 'granted') locate(true); }).catch(() => {});
+  }
+
+  if (siteLayer) {
+    sites.forEach(s => {
+      if (s.lat != null && s.lng != null) {
+        L.circle([s.lat, s.lng], { radius: s.radius_m || 2500, color: '#0E5A6E', weight: 1.5, dashArray: '4 6', fillOpacity: 0.04 })
+          .on('click', () => {
+            cardSlot.replaceChildren(el('div', { class: 'map-card stack' },
+              el('strong', { textContent: s.name_en }),
+              el('p', { class: 'sub', textContent: s.rules_note || 'Al Dhafra monitoring site' }),
+              el('a', { class: 'btn btn-primary btn-sm', href: '#/site/' + s.slug, textContent: 'Open site page' })));
+          }).addTo(siteLayer);
+      }
+    });
+  }
+
+  const ranked = rankOpenLitter(pub, inat);
+  const rankMap = new Map(ranked.map(r => [r.id, r]));
+
+  function showPinCard(r) {
+    const rankInfo = rankMap.get(r.id);
+    const sName = siteNameById[r.site_id] || 'Al Dhafra';
+    const confirmBtn = el('button', {
+      class: 'btn btn-primary btn-sm',
+      textContent: r.status === 'new' ? 'Confirm report' : statusPill(r.status).textContent,
+      disabled: r.status !== 'new',
+      onclick: () => openConfirmCleanSheet(r, sName, () => publicMap()),
+    });
+    const secondBtn = r.kind === 'litter' && r.status !== 'closed'
+      ? el('button', { class: 'btn btn-outline btn-sm', textContent: 'Mark cleaned', onclick: () => openConfirmCleanSheet(r, sName, () => publicMap()) })
+      : el('a', { class: 'btn btn-outline btn-sm', href: '#/site/' + (sites.find(s => s.id === r.site_id)?.slug || state.siteSlug), textContent: 'Open site' });
+
+    cardSlot.replaceChildren(el('div', { class: 'map-card stack' },
+      el('div', { style: 'display:flex;align-items:center;gap:8px' },
+        typeBadge(r.kind),
+        el('strong', { textContent: recordLabel(r) }),
+        statusPill(r.status)),
+      el('p', { class: 'sub', textContent: `${sName} · ${relTime(r.observed_at)}${r.is_sensitive ? ' · Sensitive area only' : ''}` }),
+      rankInfo ? el('p', { class: 'sub', style: 'color:var(--dune-ink)', textContent: `Near ${rankInfo.near} wildlife sighting${rankInfo.near === 1 ? '' : 's'} within 5 km` }) : null,
+      el('div', { class: 'btn-row' }, confirmBtn, secondBtn)));
+  }
+
+  function draw() {
+    if (!m || !pinLayer) return;
+    pinLayer.clearLayers();
+    drawWaste();
+    if (filter === 'waste') {
+      if (!here) locate(false); else showNearestCard();
+      return;
+    }
+    if (filter === 'inat' || filter === 'all') {
+      inat.forEach(o => {
+        dot(o.lat, o.lng, COLORS.inat, 5).on('click', () => {
+          cardSlot.replaceChildren(el('div', { class: 'map-card stack' },
+            el('div', { style: 'display:flex;align-items:center;gap:8px' }, typeBadge('sighting'), el('strong', { textContent: o.common_name || o.taxon_name })),
+            el('p', { class: 'sub', textContent: `iNaturalist sighting · ${o.observed_on} · ${o.quality_grade || 'research'}` }),
+            o.url ? el('a', { class: 'btn btn-outline btn-sm', href: o.url, target: '_blank', rel: 'noopener noreferrer', textContent: 'View on iNaturalist' }) : null));
+        }).addTo(pinLayer);
+      });
+    }
+    if (filter !== 'inat') {
+      const items = filter === 'priority'
+        ? ranked
+        : pub.filter(r => filter === 'all' || r.kind === filter);
+      items.forEach(r => {
+        if (r.lat == null || r.lng == null) return;
+        const layer = r.blur_level === 'cell_0_2deg'
+          ? sensitiveCellLayer(r.lat, r.lng)
+          : dot(r.lat, r.lng, COLORS[r.kind]);
+        layer.on('click', () => showPinCard(r)).addTo(pinLayer);
+      });
+    }
+  }
+
+  [['all', 'All'], ['waste', 'Bins and recycling'], ['litter', 'Litter'], ['sighting', 'Wildlife'], ['priority', 'Priority'], ['inat', 'iNaturalist']].forEach(([v, t]) => {
+    const b = el('button', {
+      textContent: t,
+      'aria-pressed': String(v === filter),
+      onclick: () => {
+        filter = v;
+        chips.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+        draw();
+      },
+    });
+    chips.append(b);
+  });
+
+  draw();
+  if (ranked[0]) showPinCard(ranked[0]);
+  else if (pub[0]) showPinCard(pub[0]);
+}
+
+// ---------- 3. Add Capture (#/add) ----------
+export async function add() {
+  if (!configured()) return notReady();
+  const qKind = new URLSearchParams(location.hash.split('?')[1] || '').get('kind');
+  let kind = (qKind === 'sighting' || qKind === 'litter' || qKind === 'both') ? qKind : state.lastKind;
+  let litterType = null;
+  let taxonGroup = null;
+  let itemCount = 1;
+  let photo = null;
+  let aiSuggestion = null;
+  let aiAccepted = false;
+
+  const [sites, trip] = await Promise.all([D.siteList().catch(() => []), D.openTrip().catch(() => null)]);
+  const activeSite = sites.find(s => s.slug === state.siteSlug) || sites[0];
+
+  const gpsBadge = el('span', { class: 'gps-badge', textContent: state.lastFix ? `GPS ±${Math.round(state.lastFix.accuracy)} m` : 'GPS on save' });
+  setTopbar({ title: 'Add a record', back: '#/', right: gpsBadge });
+
+  const viewfinder = el('button', { class: 'viewfinder', type: 'button' },
+    el('span', { innerHTML: '<svg viewBox="0 0 24 24"><path d="M5 7h3l2-3h4l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></svg>' }),
+    el('strong', { textContent: 'Open live camera' }),
+    el('span', { class: 'sub', style: 'color:#D6DACF', textContent: 'EXIF stripped · camera only' }));
+
+  const aiSlot = el('div', {
+    class: 'sub',
+    style: 'padding:10px 0;border-top:1px solid var(--rule);margin-top:10px',
+    textContent: AI_ENABLED ? 'AI check runs automatically after photo.' : 'AI check: Off in test build (manual tag)',
+  });
+
+  const species = el('input', { type: 'text', maxLength: 80, placeholder: 'e.g. Socotra cormorant' });
+  const hide = el('input', { type: 'checkbox' });
+  const countVal = el('span', { textContent: String(itemCount) });
+
+  const litterSection = el('div', { class: 'stack' });
+  const wildSection = el('div', { class: 'stack' });
+
+  const litterChips = el('div', { class: 'chips' }, LITTER.map(([v, t]) => {
+    const b = el('button', { type: 'button', textContent: t, 'aria-pressed': 'false' });
+    b.onclick = () => {
+      litterType = v;
+      litterChips.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+    };
+    return b;
+  }));
+
+  const stepper = el('div', { class: 'stepper-row' },
+    el('span', { style: 'font-weight:500', textContent: 'Items' }),
+    el('div', { class: 'stepper' },
+      el('button', { type: 'button', textContent: '-', 'aria-label': 'Decrease', onclick: () => { itemCount = Math.max(1, itemCount - 1); countVal.textContent = String(itemCount); } }),
+      countVal,
+      el('button', { type: 'button', textContent: '+', 'aria-label': 'Increase', onclick: () => { itemCount = Math.min(500, itemCount + 1); countVal.textContent = String(itemCount); } })));
+
+  litterSection.append(el('p', { style: 'font-weight:500', textContent: 'What kind of litter?' }), litterChips, stepper);
+
+  const groupChips = el('div', { class: 'chips' }, GROUPS.map(([v, t]) => {
+    const b = el('button', { type: 'button', textContent: t, 'aria-pressed': 'false' });
+    b.onclick = () => {
+      taxonGroup = v;
+      groupChips.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+    };
+    return b;
+  }));
+
+  wildSection.append(
+    el('p', { style: 'font-weight:500', textContent: 'What kind of animal or plant?' }),
+    groupChips,
+    el('label', { class: 'field' }, 'Species name, if known', species),
+    el('label', { class: 'check' }, hide, el('span', { textContent: 'Hide exact spot (nest, den or sensitive place)' })));
+
+  const kindBox = el('div', { class: 'choice', role: 'group', 'aria-label': 'What did you find?' });
+  const syncSections = () => {
+    litterSection.hidden = kind === 'sighting';
+    wildSection.hidden = kind === 'litter';
+  };
+  [['litter', 'Litter'], ['sighting', 'Wildlife'], ['both', 'Both']].forEach(([v, t]) => {
+    const b = el('button', { type: 'button', textContent: t, 'aria-pressed': String(v === kind) });
+    b.onclick = () => {
+      kind = v;
+      state.lastKind = v;
+      localStorage.setItem('dhafra:kind', v);
+      kindBox.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+      syncSections();
+    };
+    kindBox.append(b);
+  });
+  syncSections();
+
+  viewfinder.onclick = async () => {
+    const p = await takePhoto('Photograph what you found');
+    if (!p) return;
+    photo = p;
+    viewfinder.replaceChildren(
+      el('img', { src: p.url, alt: 'Captured preview' }),
+      el('span', { class: 'retake-pill', textContent: 'Retake' }));
+    if (AI_ENABLED) {
+      aiSlot.textContent = 'Checking photo with AI…';
+      const sug = await D.askAiSuggestion(p, kind);
+      aiSuggestion = sug;
+      if (!sug) {
+        aiSlot.textContent = 'No AI suggestion available. Pick manually below.';
+      } else if (sug.person_visible) {
+        aiSlot.replaceChildren(el('span', { style: 'color:var(--fail);font-weight:600', textContent: 'A person or plate may be visible. Please retake the photo.' }));
+      } else if (sug.label) {
+        const acceptBtn = el('button', {
+          type: 'button',
+          class: 'btn btn-outline btn-sm',
+          style: 'margin-top:6px;width:auto',
+          textContent: `Use AI guess: ${sug.label}`,
+          onclick: () => {
+            aiAccepted = true;
+            if (sug.litter_type) {
+              litterType = sug.litter_type;
+              litterChips.querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-pressed', String(LITTER[i][0] === litterType)));
+            }
+            if (sug.taxon_group) {
+              taxonGroup = sug.taxon_group;
+              groupChips.querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-pressed', String(GROUPS[i][0] === taxonGroup)));
+            }
+            if (sug.species_common) species.value = sug.species_common;
+            say('Applied AI suggestion.');
+          },
+        });
+        aiSlot.replaceChildren(el('div', { textContent: `Looks like ${sug.label} (AI guess, may be wrong)` }), acceptBtn);
+      }
+    }
+  };
+
+  const saveBtn = el('button', { class: 'btn btn-primary', textContent: `Save to ${activeSite?.name_en || 'site'}` });
+  saveBtn.onclick = async () => {
+    if (!photo) return say('Take a live photo first.');
+    if ((kind === 'litter' || kind === 'both') && !litterType) return say('Pick the kind of litter.');
+    if ((kind === 'sighting' || kind === 'both') && !taxonGroup) return say('Pick the kind of animal or plant.');
+
+    const contributor = await ensureContributor();
+    if (!contributor) return;
+
+    const undo = busy(saveBtn, 'Saving…');
+    try {
+      let fix = state.lastFix;
+      let manualPin = false;
+      try {
+        fix = await getFix({ timeoutMs: 8000, goodEnoughM: 25 });
+        state.lastFix = fix;
+        gpsBadge.textContent = `GPS ±${Math.round(fix.accuracy)} m`;
+      } catch (_gpsErr) {
+        if (activeSite?.lat != null) {
+          fix = { lat: activeSite.lat, lng: activeSite.lng, accuracy: 250 };
+          manualPin = true;
+        } else {
+          throw new Error('Location is off. Allow location or pick an Al Dhafra site first.');
+        }
+      }
+
+      const near = !manualPin ? await D.nearestSite(fix).catch(() => null) : null;
+      const targetSlug = near?.slug || activeSite?.slug;
+      const targetSite = targetSlug ? (await D.siteSummary(targetSlug).catch(() => null))?.site : activeSite;
+      const rows = [];
+      const nowIso = new Date().toISOString();
+
+      if (kind === 'litter' || kind === 'both') {
+        rows.push({
+          id: crypto.randomUUID(),
+          site_id: targetSite?.id || null,
+          trip_id: trip?.id || null,
+          kind: 'litter',
+          litter_type: litterType,
+          item_count: itemCount,
+          user_choice: LITTER.find(([k]) => k === litterType)?.[1] || litterType,
+          user_accepted_ai: aiSuggestion ? aiAccepted : null,
+          submit_lat: fix.lat,
+          submit_lng: fix.lng,
+          gps_accuracy_m: fix.accuracy,
+          manual_pin: manualPin,
+          captured_at: nowIso,
+          capture_method: photo.method,
+          photo_hash: photo.hash,
+        });
+      }
+      if (kind === 'sighting' || kind === 'both') {
+        rows.push({
+          id: crypto.randomUUID(),
+          site_id: targetSite?.id || null,
+          trip_id: trip?.id || null,
+          kind: 'sighting',
+          taxon_group: taxonGroup,
+          species_text: species.value.trim() || null,
+          user_choice: species.value.trim() || GROUPS.find(([k]) => k === taxonGroup)?.[1] || taxonGroup,
+          user_accepted_ai: aiSuggestion ? aiAccepted : null,
+          submit_lat: fix.lat,
+          submit_lng: fix.lng,
+          gps_accuracy_m: fix.accuracy,
+          manual_pin: manualPin,
+          user_obscure: hide.checked,
+          captured_at: nowIso,
+          capture_method: photo.method,
+          photo_hash: photo.hash,
+        });
+      }
+
+      const res = await D.addReport(rows, photo);
+      say(res.sent ? 'Saved to the site record.' : 'No signal. Saved on this phone — it will send automatically online.');
+      window.dispatchEvent(new Event('app:refresh'));
+      go('#/');
+    } catch (e) {
+      undo();
+      say(friendlyError(e));
+    }
+  };
+
+  render(el('div', {},
+    viewfinder,
+    el('div', { class: 'pad stack' },
+      trip ? el('p', { class: 'sub', style: 'color:var(--mangrove);font-weight:500', textContent: 'Linked to your open trip.' }) : null,
+      kindBox,
+      litterSection,
+      wildSection,
+      aiSlot),
+    el('div', { class: 'actions' }, saveBtn)));
+}
+
+// ---------- Start (#/start) ----------
 export async function start(next = '#/') {
   if (!configured()) return notReady();
+  setTopbar({ title: 'Before you start', back: '#/' });
   const name = el('input', { type: 'text', maxLength: 30, required: true, placeholder: 'Sara', autocomplete: 'nickname' });
   const consent = el('input', { type: 'checkbox' });
   const btn = el('button', { class: 'btn btn-primary', textContent: 'Start' });
@@ -112,302 +672,242 @@ export async function start(next = '#/') {
     if (!name.value.trim()) return say('Enter a name first.');
     if (!consent.checked) return say('Tick the box to continue.');
     const undo = busy(btn, 'Starting…');
-    try { await D.startAnonymous(name.value.trim()); go(next); } catch (e) { undo(); say(e.message); }
+    try {
+      await D.startAnonymous(name.value.trim());
+      window.dispatchEvent(new Event('app:refresh'));
+      go(next);
+    } catch (e) {
+      undo();
+      say(friendlyError(e));
+    }
   };
   render(el('div', {},
     el('div', { class: 'pad stack' },
-      el('h1', { textContent: 'Before you start' }),
       el('p', { class: 'sub', textContent: 'No email needed. Your name shows on your passport only.' }),
       el('label', { class: 'field' }, 'Your first name or a nickname', name),
-      el('label', { class: 'check' }, consent, el('span', { textContent: 'I am 18 or older. I will photograph the ground, litter and animals, not people. My records are shared as open data (CC BY 4.0), with exact locations of sensitive animals hidden from the public.' }))),
+      el('label', { class: 'check' }, consent,
+        el('span', { textContent: 'I am 18 or older. I will photograph the ground, litter and animals, not people. My records are shared as open data (CC BY 4.0), with exact locations of sensitive animals hidden from the public.' }))),
     el('div', { class: 'actions' }, btn)));
 }
 
-// ---------- Trips ----------
+// ---------- 4. Check-in & 5. Check-out + Honest Trip Result ----------
 export async function checkin(slug) {
   if (!configured()) return notReady();
-  if (!(await needPerson('#/checkin/' + slug))) return;
-  const sum = await D.siteSummary(slug);
+  setActiveSiteSlug(slug);
+  const sum = await D.siteSummary(slug).catch(() => null);
+  if (!sum) {
+    setTopbar({ title: 'Check in', back: '#/' });
+    return render(el('div', { class: 'empty', textContent: 'Site not found.' }));
+  }
+
+  setTopbar({ title: 'Check in', back: '#/', right: el('span', { class: 'gps-badge', textContent: sum.site.name_en }) });
   let size = 2;
   const sizes = el('div', { class: 'chips', role: 'group', 'aria-label': 'Group size' },
     [1, 2, 3, 4, 6, 10].map(n => {
-      const b = el('button', { textContent: n === 10 ? '10+' : String(n), 'aria-pressed': String(n === size) });
+      const b = el('button', { type: 'button', textContent: n === 10 ? '10+' : String(n), 'aria-pressed': String(n === size) });
       b.onclick = () => { size = n; sizes.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); };
       return b;
     }));
+
   const btn = el('button', { class: 'btn btn-primary', textContent: 'Take the before photo' });
   btn.onclick = async () => {
+    const contributor = await ensureContributor();
+    if (!contributor) return;
     const photo = await takePhoto('Photograph your pitch before you settle in');
     if (!photo) return;
     const undo = busy(btn, 'Checking in…');
     try {
-      const fix = await getFix();
+      const fix = await getFix({ timeoutMs: 8000 });
+      state.lastFix = fix;
       await D.checkIn({ siteId: sum.site.id, groupSize: size, fix, photo });
       say('Checked in. Check out with an after photo when you leave.');
-      go('#/site/' + slug);
-    } catch (e) { undo(); say(e.message); }
+      window.dispatchEvent(new Event('app:refresh'));
+      go('#/');
+    } catch (e) {
+      undo();
+      say(friendlyError(e));
+    }
   };
+
   render(el('div', {},
     el('div', { class: 'pad stack' },
-      el('div', { class: 'eyebrow', textContent: sum.site.name_en }),
-      el('h1', { textContent: 'Check in' }),
-      el('p', { class: 'sub', textContent: 'Photograph your pitch now. When you leave, photograph the same view again. Clean exits earn points.' }),
-      el('p', { style: 'font-weight:500;margin-top:20px', textContent: 'How many in your group?' }), sizes),
+      el('h1', { textContent: sum.site.name_en }),
+      el('p', { class: 'sub', textContent: 'Photograph your pitch before setting up. When you leave, take an after photo from the same spot.' }),
+      el('p', { style: 'font-weight:500;margin-top:8px', textContent: 'How many in your group?' }),
+      sizes),
     el('div', { class: 'actions' }, btn)));
 }
 
 export async function checkout() {
   if (!configured()) return notReady();
-  if (!(await needPerson('#/checkout'))) return;
-  const trip = await D.openTrip();
-  if (!trip) return render(el('div', { class: 'empty' }, 'You have no open trip. ', el('a', { href: '#/', textContent: 'Check in at a site' })));
-  const before = await D.photoUrl(trip.checkin_photo);
-  const left = el('input', { type: 'checkbox' });
+  setTopbar({ title: 'Check out', back: '#/' });
+  const trip = await D.openTrip().catch(() => null);
+  if (!trip) {
+    return render(el('div', { class: 'empty' }, 'You have no open trip. ', el('a', { href: '#/', textContent: 'Pick a site to check in' })));
+  }
+
+  const before = await D.photoUrl(trip.checkin_photo).catch(() => null);
+  let leftLitter = null; // Required Yes/No choice — neither pre-selected!
+
+  const choice = el('div', { class: 'choice choice-2', role: 'group', 'aria-label': 'Is the pitch clear of litter?' });
+  const yesBtn = el('button', { type: 'button', textContent: 'Yes, left clean', 'aria-pressed': 'false' });
+  const noBtn = el('button', { type: 'button', textContent: 'Litter left', 'aria-pressed': 'false' });
+  yesBtn.onclick = () => {
+    leftLitter = false;
+    yesBtn.setAttribute('aria-pressed', 'true');
+    noBtn.setAttribute('aria-pressed', 'false');
+  };
+  noBtn.onclick = () => {
+    leftLitter = true;
+    noBtn.setAttribute('aria-pressed', 'true');
+    yesBtn.setAttribute('aria-pressed', 'false');
+  };
+  choice.append(yesBtn, noBtn);
+
   const btn = el('button', { class: 'btn btn-primary', textContent: 'Take the after photo' });
   btn.onclick = async () => {
+    if (leftLitter === null) return say('Answer whether the pitch is clear of litter first.');
     const photo = await takePhoto('Photograph the same view as your before photo');
     if (!photo) return;
-    const undo = busy(btn, 'Checking…');
+    const undo = busy(btn, 'Checking rules…');
     try {
-      const fix = await getFix();
-      const done = await D.checkOut({ tripId: trip.id, fix, photo, leftLitter: left.checked });
-      showResult(done, before, photo.url);
+      const fix = await getFix({ timeoutMs: 8000 });
+      const done = await D.checkOut({ tripId: trip.id, fix, photo, leftLitter });
+      const pts = await D.tripLedgerPoints(done.id).catch(() => 0);
+      showResult(done, before, photo.url, pts);
       window.dispatchEvent(new Event('app:refresh'));
-    } catch (e) { undo(); say(e.message); }
+    } catch (e) {
+      undo();
+      say(friendlyError(e));
+    }
   };
+
   render(el('div', {},
-    el('div', { class: 'photo' }, before ? el('img', { src: before, alt: 'Your before photo' }) : null, el('span', { class: 'tag', style: 'left:14px;bottom:12px', textContent: 'Before, ' + fmtWhen(trip.checkin_at) })),
+    el('div', { class: 'photo' },
+      before ? el('img', { src: before, alt: 'Your before photo' }) : null,
+      el('span', { class: 'tag', style: 'left:12px;bottom:12px', textContent: 'Before, ' + fmtWhen(trip.checkin_at) })),
     el('div', { class: 'pad stack' },
-      el('h1', { textContent: 'Check out' }),
-      el('p', { class: 'sub', textContent: 'Stand where you took the before photo and frame the same view.' }),
-      el('label', { class: 'check', style: 'margin-top:16px' }, left, el('span', { textContent: 'We are leaving some litter behind' }))),
+      el('h2', { textContent: 'Is the pitch clear of litter?' }),
+      choice,
+      el('p', { class: 'sub', textContent: 'Stand where you took the before photo and frame the same view.' })),
     el('div', { class: 'actions' }, btn)));
 }
 
 const RESULT_TEXT = { pass: 'Left clean', needs_check: 'Needs a check', fail: 'Litter left' };
-function showResult(trip, beforeUrl, afterUrl) {
-  const mins = Math.round((new Date(trip.checkout_at) - new Date(trip.checkin_at)) / 60000);
+function showResult(trip, beforeUrl, afterUrl, ledgerPts) {
+  setTopbar({ title: 'Trip result', back: '#/' });
+  const mins = Math.max(0, Math.round((new Date(trip.checkout_at) - new Date(trip.checkin_at)) / 60000));
+  const ptsLine = ledgerPts > 0
+    ? `+${ledgerPts} points added to your passport`
+    : '0 points awarded for this check-out';
+
   render(el('div', {},
     el('div', { class: 'photo' },
       el('img', { src: afterUrl, alt: 'Your after photo' }),
       beforeUrl ? el('div', { class: 'inset' }, el('img', { src: beforeUrl, alt: 'Your before photo' })) : null,
-      el('span', { class: 'tag', style: 'right:14px;bottom:12px', textContent: 'After, now' })),
+      el('span', { class: 'tag', style: 'right:12px;bottom:12px', textContent: 'After, now' })),
     el('div', { class: 'pad' },
       el('div', { class: 'result ' + trip.result, textContent: RESULT_TEXT[trip.result] || trip.result }),
-      trip.result_reasons?.length ? el('ul', { class: 'reasons' }, trip.result_reasons.map(r => el('li', { textContent: r }))) : null),
-    el('div', { class: 'stats', style: 'border-bottom:1px solid var(--rule)' },
+      el('p', { style: 'color:var(--dune-ink);font-weight:600;margin-top:4px', textContent: ptsLine })),
+    el('div', { class: 'stats' },
       el('div', {}, el('div', { class: 'num', style: 'font-size:22px', textContent: '±' + Math.round(trip.checkout_accuracy_m || 0) + ' m' }), el('div', { class: 'lab', textContent: 'GPS accuracy' })),
       el('div', {}, el('div', { class: 'num', style: 'font-size:22px', textContent: trip.group_size }), el('div', { class: 'lab', textContent: 'people' })),
       el('div', {}, el('div', { class: 'num', style: 'font-size:22px', textContent: mins }), el('div', { class: 'lab', textContent: 'minutes' }))),
+    el('div', { class: 'honest-box stack' },
+      trip.result_reasons?.length
+        ? el('div', {}, el('strong', { textContent: 'Rule check notes: ' }), el('span', { textContent: trip.result_reasons.join('; ') }))
+        : el('div', {}, el('strong', { textContent: 'Checked by rules: ' }), el('span', { textContent: 'photos differ, within 150 m, over minimum time, GPS ok.' })),
+      el('div', {}, el('strong', { textContent: 'Not checked: ' }), el('span', { textContent: 'whether litter is visible in the photo.' }))),
     el('div', { class: 'actions' },
-      el('a', { class: 'btn btn-primary', href: '#/passport' }, el('span', { textContent: 'See your passport' }), trip.result === 'pass' ? el('span', { class: 'pts', textContent: '+15 points' }) : null))));
+      el('a', { class: 'btn btn-primary', href: '#/passport', textContent: 'Open my passport' }),
+      el('a', { class: 'btn btn-quiet', href: '#/', textContent: 'Back to site dashboard' }))));
 }
 
-// ---------- Add: litter or wildlife from one camera screen ----------
-export async function add() {
-  if (!configured()) return notReady();
-  if (!(await needPerson('#/add'))) return;
-  const trip = await D.openTrip().catch(() => null);
-  let kind = 'litter', type = null, photo = null;
-  const preview = el('div', { class: 'photo' }, el('span', { class: 'tag', style: 'left:14px;top:14px', textContent: 'No photo yet' }));
-  const typeBox = el('div', {});
-  const species = el('input', { type: 'text', maxLength: 80, placeholder: 'Socotra cormorant' });
-  const count = el('input', { type: 'number', min: 1, max: 10000, value: 1, inputMode: 'numeric' });
-  const hide = el('input', { type: 'checkbox' });
-  const kindBox = el('div', { class: 'choice', role: 'group', 'aria-label': 'What did you find?', style: 'grid-template-columns:1fr 1fr' });
-  const drawType = () => {
-    const opts = kind === 'litter' ? LITTER : GROUPS;
-    type = null;
-    typeBox.replaceChildren(
-      el('p', { style: 'font-weight:500;margin:16px 0 8px', textContent: kind === 'litter' ? 'What kind of litter?' : 'What kind of animal?' }),
-      el('div', { class: 'chips' }, opts.map(([v, t]) => {
-        const b = el('button', { textContent: t, 'aria-pressed': 'false' });
-        b.onclick = () => { type = v; typeBox.querySelectorAll('.chips button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); };
-        return b;
-      })),
-      kind === 'litter'
-        ? el('label', { class: 'field', style: 'margin-top:14px' }, 'About how many items?', count)
-        : el('div', {}, el('label', { class: 'field', style: 'margin-top:14px' }, 'Name, if you know it', species),
-            el('label', { class: 'check', style: 'margin-top:12px' }, hide, el('span', { textContent: 'Hide the exact spot (nest, den or other sensitive place)' }))));
-  };
-  [['litter', 'Litter'], ['sighting', 'Wildlife']].forEach(([v, t]) => {
-    const b = el('button', { textContent: t, 'aria-pressed': String(v === kind) });
-    b.onclick = () => { kind = v; kindBox.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); drawType(); };
-    kindBox.append(b);
-  });
-  drawType();
-  const shoot = el('button', { class: 'btn btn-primary', textContent: 'Take photo' });
-  const send = el('button', { class: 'btn btn-primary', textContent: 'Save record', hidden: true });
-  shoot.onclick = async () => {
-    const p = await takePhoto('Photograph what you found');
-    if (!p) return;
-    photo = p;
-    preview.replaceChildren(el('img', { src: p.url, alt: 'Your photo' }));
-    shoot.className = 'btn btn-quiet'; shoot.textContent = 'Retake photo';
-    send.hidden = false;
-  };
-  send.onclick = async () => {
-    if (!photo) return say('Take a photo first.');
-    if (!type) return say(kind === 'litter' ? 'Pick the kind of litter.' : 'Pick the kind of animal.');
-    const undo = busy(send, 'Saving…');
-    try {
-      const fix = await getFix();
-      const site = await D.nearestSite(fix).catch(() => null);
-      let siteId = null;
-      if (site) siteId = (await D.siteSummary(site.slug)).site.id;
-      const row = {
-        id: crypto.randomUUID(), site_id: siteId, trip_id: trip?.id || null, kind,
-        litter_type: kind === 'litter' ? type : null, item_count: kind === 'litter' ? Number(count.value) || 1 : null,
-        taxon_group: kind === 'sighting' ? type : null, species_text: kind === 'sighting' ? species.value.trim() || null : null,
-        user_choice: kind === 'sighting' ? (species.value.trim() || null) : type,
-        submit_lat: fix.lat, submit_lng: fix.lng, gps_accuracy_m: fix.accuracy, user_obscure: kind === 'sighting' && hide.checked,
-        captured_at: new Date().toISOString(), capture_method: photo.method, photo_hash: photo.hash,
-      };
-      const r = await D.addReport(row, photo);
-      say(r.sent ? 'Saved to the site record.' : 'No signal. Saved on this phone, it will send when you are back online.');
-      go('#/passport');
-    } catch (e) { undo(); say(e.message); }
-  };
-  render(el('div', {}, preview,
-    el('div', { class: 'pad' },
-      el('h1', { textContent: 'Add a record' }),
-      el('p', { class: 'sub', style: 'margin-bottom:14px', textContent: trip ? 'Linked to your open trip.' : 'Photos come from the camera only.' }),
-      kindBox, typeBox),
-    el('div', { class: 'actions' }, shoot, send)));
-}
-
-// ---------- Passport ----------
+// ---------- 7. Impact Passport (#/passport) ----------
 export async function passport() {
   if (!configured()) return notReady();
   const p = await D.profile().catch(() => null);
-  if (!p) return render(el('div', { class: 'pad stack' }, el('h1', { textContent: 'Your passport' }),
-    el('p', { class: 'sub', textContent: 'Every litter report, sighting and clean exit adds to one passport.' }),
-    el('div', { class: 'actions', style: 'padding-left:0;padding-right:0' }, el('a', { class: 'btn btn-primary', href: '#/start?next=%23%2Fpassport', textContent: 'Start' }),
-      el('a', { class: 'btn btn-quiet', href: '#/signin', textContent: 'Researcher sign-in' }))));
-  const s = summarise(await D.myLedger());
-  const drafts = await D.draftCount().catch(() => 0);
-  render(el('div', {},
-    el('div', { class: 'pad' }, el('div', { class: 'eyebrow', textContent: p.role === 'researcher' ? 'Researcher' : 'Passport' }), el('h1', { style: 'margin-top:6px', textContent: p.display_name })),
-    el('div', { class: 'stats' },
-      el('div', {}, el('div', { class: 'num c-sea', textContent: s.points }), el('div', { class: 'lab', textContent: 'points' })),
-      el('div', {}, el('div', { class: 'num', textContent: s.actions }), el('div', { class: 'lab', textContent: 'actions' })),
-      el('div', {}, el('div', { class: 'num c-litter', textContent: drafts }), el('div', { class: 'lab', textContent: 'waiting to send' }))),
-    s.totals.length ? el('dl', { class: 'kv' }, s.totals.flatMap(t => [el('dt', { textContent: t.label }), el('dd', { textContent: t.count })])) : null,
-    el('h2', { class: 'pad', style: 'padding-top:24px', textContent: 'Recent' }),
-    s.recent.length
-      ? el('ul', { class: 'list', style: 'margin-top:10px' }, s.recent.map(r => el('li', {}, el('div', { class: 'row' },
-          el('div', { style: 'flex:1' }, el('div', { textContent: label(r.action) }), el('div', { class: 'meta', textContent: r.note || '' })),
-          el('div', { class: 'meta', textContent: (r.delta > 0 ? '+' + r.delta + ' · ' : '') + fmtWhen(r.created_at) })))))
-      : el('p', { class: 'empty', textContent: 'Your first record or clean exit shows here.' }),
-    el('div', { class: 'actions' }, el('button', { class: 'btn btn-quiet', textContent: 'Sign out', onclick: async () => { await D.signOut(); go('#/'); } }))));
-}
 
-// ---------- Researcher ----------
-export async function signin() {
-  if (!configured()) return notReady();
-  const email = el('input', { type: 'email', autocomplete: 'username', required: true });
-  const pw = el('input', { type: 'password', autocomplete: 'current-password', required: true });
-  const btn = el('button', { class: 'btn btn-primary', textContent: 'Sign in' });
-  btn.onclick = async () => {
-    const undo = busy(btn, 'Signing in…');
-    try { await D.signOut(); await D.signInResearcher(email.value.trim(), pw.value); go('#/research'); }
-    catch (e) { undo(); say('Those details did not match. Check them and try again.'); }
+  if (!p) {
+    setTopbar({ title: 'Passport', right: el('a', { class: 'top-link', href: '#/signin', textContent: 'Researcher ->' }) });
+    return render(el('div', { class: 'pad stack' },
+      el('h1', { textContent: 'Your impact passport' }),
+      el('p', { class: 'sub', textContent: 'Every litter report, wildlife sighting, clean exit and event check-in writes to one verifiable ledger.' }),
+      el('div', { class: 'actions', style: 'padding-left:0;padding-right:0' },
+        el('a', { class: 'btn btn-primary', href: '#/start?next=%23%2Fpassport', textContent: 'Start my passport' }),
+        el('a', { class: 'btn btn-outline', href: '#/signin', textContent: 'Researcher sign-in' }))));
+  }
+
+  const isRes = p.role !== 'member' && !p.anonymous;
+  setTopbar({
+    title: 'Passport',
+    right: isRes
+      ? el('a', { class: 'role-pill is-research', href: '#/research', textContent: 'Open Research ->' })
+      : el('a', { class: 'top-link', href: '#/signin', textContent: 'Researcher ->' }),
+  });
+
+  const [ledger, drafts] = await Promise.all([D.myLedger().catch(() => []), D.draftCount().catch(() => 0)]);
+  const s = summarise(ledger);
+  const earnedCount = s.badges.filter(b => b.earned).length;
+
+  const syncChip = el('button', {
+    class: 'top-pill',
+    textContent: `${drafts} waiting to send`,
+    onclick: async () => {
+      if (!drafts) return say('Everything on this phone is synced.');
+      const sent = await D.retryDrafts();
+      say(sent ? `Sent ${sent} waiting record${sent === 1 ? '' : 's'}.` : 'Still offline — drafts are safe on this phone.');
+      passport();
+    },
+  });
+
+  const actionKind = act => {
+    if (act === 'report_litter' || act === 'cleanup') return 'litter';
+    if (act === 'report_sighting') return 'sighting';
+    if (act === 'event') return 'event';
+    return 'trip';
   };
-  render(el('div', {}, el('div', { class: 'pad stack' },
-    el('h1', { textContent: 'Researcher sign-in' }),
-    el('p', { class: 'sub', textContent: 'Approved researchers see exact locations. Every download is logged.' }),
-    el('label', { class: 'field' }, 'Email', email), el('label', { class: 'field' }, 'Password', pw)),
-    el('div', { class: 'actions' }, btn)));
-}
 
-export async function research() {
-  if (!configured()) return notReady();
-  const p = await D.profile().catch(() => null);
-  if (!p || p.role === 'member') return go('#/signin');
-  const [rows, pub, inat] = await Promise.all([D.researchRecords(), D.publicRecords(), D.inatRecords().catch(() => [])]);
-  let mode = 'exact', group = 'all';
-  const mapNode = el('div', { class: 'map tall', role: 'img', 'aria-label': 'Research map' });
-  const listNode = el('ul', { class: 'list', style: 'margin-top:12px' });
-  const toggle = el('div', { class: 'toggle', role: 'group', 'aria-label': 'Map view' });
-  const filters = el('div', { class: 'chips', style: 'padding:12px 20px 0' });
   render(el('div', {},
-    el('div', { class: 'note', textContent: 'Exact locations are visible to you only. Use is logged. Do not share exact points of sensitive species.' }),
-    toggle, el('div', { style: 'margin-top:12px' }, mapNode), filters,
-    el('div', { class: 'actions' }, el('button', { class: 'btn btn-primary', textContent: 'Download Darwin Core CSV', onclick: download })),
-    el('h2', { class: 'pad', style: 'padding-top:4px', textContent: 'Records' }), listNode));
-  const m = leafletMap(mapNode);
-  const layer = L.layerGroup().addTo(m);
-  const inatLayer = L.layerGroup().addTo(m);
-  inat.forEach(o => dot(o.lat, o.lng, COLORS.inat, 5).bindPopup(`${o.common_name || o.taxon_name} (iNaturalist, ${o.observed_on})`).addTo(inatLayer));
-  const visible = () => rows.filter(r => group === 'all' || (group === 'sensitive' ? r.is_sensitive : r.kind === group));
-  function draw() {
-    layer.clearLayers();
-    const vis = visible();
-    if (mode === 'exact') {
-      vis.forEach(r => {
-        if (r.accuracy_m) L.circle([r.lat, r.lng], { radius: r.accuracy_m, color: COLORS[r.kind], weight: 1, fillOpacity: 0.08 }).addTo(layer);
-        dot(r.lat, r.lng, COLORS[r.kind]).on('click', () => go('#/record/' + r.id)).addTo(layer);
-      });
-    } else {
-      const ids = new Set(vis.map(r => r.id));
-      pub.filter(r => ids.has(r.id)).forEach(r => dot(r.lat, r.lng, COLORS[r.kind], r.is_sensitive ? 14 : 7).bindPopup(r.is_sensitive ? 'Sensitive: location generalised for the public' : (r.label || r.litter_type)).addTo(layer));
-    }
-    const pts = vis.map(r => mode === 'exact' ? [r.lat, r.lng] : [r.public_lat, r.public_lng]);
-    if (pts.length) m.fitBounds(pts, { maxZoom: 14, padding: [30, 30] });
-    listNode.replaceChildren(...vis.map(r => el('li', {}, el('a', { href: '#/record/' + r.id },
-      el('span', { class: 'dot', style: 'background:' + COLORS[r.kind] }),
-      el('span', { style: 'flex:1' }, el('div', { textContent: r.user_choice || r.species_text || r.litter_type || r.taxon_group }),
-        el('div', { class: 'meta', textContent: `${r.site_name || 'No site'}, ${fmtWhen(r.captured_at)}, ±${Math.round(r.accuracy_m || 0)} m, ${r.quality}` })),
-      r.is_sensitive ? el('span', { class: 'meta', textContent: 'sensitive' }) : null))));
-    if (!vis.length) listNode.replaceChildren(el('li', { class: 'empty', textContent: 'No records match this filter.' }));
-  }
-  [['exact', 'Exact (you)'], ['public', 'Public view']].forEach(([v, t]) => {
-    const b = el('button', { textContent: t, 'aria-pressed': String(v === mode) });
-    b.onclick = () => { mode = v; toggle.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); draw(); };
-    toggle.append(b);
-  });
-  [['all', 'All'], ['sighting', 'Wildlife'], ['litter', 'Litter'], ['sensitive', 'Sensitive']].forEach(([v, t]) => {
-    const b = el('button', { textContent: t, 'aria-pressed': String(v === group) });
-    b.onclick = () => { group = v; filters.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); draw(); };
-    filters.append(b);
-  });
-  draw();
-  async function download() {
-    const vis = visible();
-    const withPhotos = await Promise.all(vis.map(async r => ({ ...r, photo_url: r.photo_path ? `photo:${r.photo_path}` : '' })));
-    const csv = buildCsv(withPhotos, { exact: true, dataset: DATASET_NAME });
-    const a = el('a', { href: URL.createObjectURL(new Blob([csv], { type: 'text/csv' })), download: `dhafra-watch-${new Date().toISOString().slice(0, 10)}.csv` });
-    document.body.append(a); a.click(); a.remove();
-    say(`Downloaded ${vis.length} records.`);
-  }
-}
-
-export async function record(id) {
-  if (!configured()) return notReady();
-  const r = await D.researchRecord(id).catch(() => null);
-  if (!r) return render(el('div', { class: 'empty', textContent: 'This record is not available to you.' }));
-  const url = await D.photoUrl(r.photo_path);
-  const e = r.effort || {};
-  const row = (k, v) => [el('dt', { textContent: k }), el('dd', { textContent: v ?? 'not given' })];
-  render(el('div', {},
-    el('div', { class: 'photo' }, url ? el('img', { src: url, alt: 'Record photo' }) : null),
     el('div', { class: 'pad' },
-      el('div', { class: 'eyebrow', textContent: r.kind === 'litter' ? 'Litter' : 'Wildlife' }),
-      el('h1', { style: 'margin-top:6px', textContent: r.user_choice || r.species_text || r.litter_type || r.taxon_group }),
-      el('p', { class: 'sub', textContent: `${r.site_name || 'No site'}, ${fmtWhen(r.captured_at)}` })),
-    el('h3', { class: 'pad', textContent: 'Where' }),
-    el('dl', { class: 'kv', style: 'margin-top:8px' },
-      row('Exact point', `${r.lat.toFixed(5)}, ${r.lng.toFixed(5)}`),
-      row('GPS accuracy', r.accuracy_m ? `±${Math.round(r.accuracy_m)} m` : null),
-      row('Public sees', r.is_sensitive ? `blurred to ${r.blur_level}` : `rounded to ${r.blur_level}`)),
-    el('h3', { class: 'pad', textContent: 'Who said what' }),
-    el('dl', { class: 'kv', style: 'margin-top:8px' },
-      row('AI suggested', r.ai_label ? `${r.ai_label} (${Math.round((r.ai_confidence || 0) * 100)}%)` : 'no AI used'),
-      row('Camper chose', r.user_choice), row('Expert', r.expert_choice || 'not reviewed yet'), row('Quality', r.quality)),
-    el('h3', { class: 'pad', textContent: 'Effort and capture' }),
-    el('dl', { class: 'kv', style: 'margin-top:8px' },
-      row('Trip', r.trip_id ? `${e.minutes ?? '?'} min, ${e.group_size ?? '?'} people` : 'not part of a trip'),
-      row('Device time', fmtWhen(r.captured_at)), row('Server time', fmtWhen(r.received_at)),
-      row('Capture', r.capture_method === 'live_camera' ? 'live camera' : 'file'), row('Observer', r.observer_code)),
-    el('div', { class: 'actions' }, el('a', { class: 'btn btn-quiet', href: '#/research', textContent: 'Back to the map' }))));
+      el('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px' },
+        el('div', { style: 'display:flex;align-items:center;gap:8px' },
+          el('h1', { style: 'font-size:24px', textContent: p.display_name }),
+          el('span', { class: 'status-pill', textContent: isRes ? 'Researcher' : 'Camper' })),
+        syncChip),
+      el('div', { style: 'display:flex;align-items:baseline;gap:10px;margin-top:8px' },
+        el('span', { class: 'num c-sea', style: 'font-size:34px;font-weight:700', textContent: `${s.points} points` }),
+        el('span', { class: 'sub', textContent: `${s.streakWeeks} week${s.streakWeeks === 1 ? '' : 's'} running` }))),
+    el('div', { class: 'stats stats-4' },
+      el('div', {}, el('div', { class: 'num c-litter', textContent: s.counts.litter }), el('div', { class: 'lab', textContent: 'litter' })),
+      el('div', {}, el('div', { class: 'num c-wild', textContent: s.counts.sightings }), el('div', { class: 'lab', textContent: 'wildlife' })),
+      el('div', {}, el('div', { class: 'num', textContent: s.counts.cleanExits }), el('div', { class: 'lab', textContent: 'clean exits' })),
+      el('div', {}, el('div', { class: 'num c-sea', textContent: s.counts.cleanups }), el('div', { class: 'lab', textContent: 'cleaned' }))),
+    el('div', { class: 'stats-note', style: 'display:flex;justify-content:space-between;gap:8px' },
+      el('strong', { textContent: 'Next goal' }),
+      el('span', { textContent: s.nextGoal })),
+    el('div', { class: 'section-hd' }, el('h2', { textContent: `Badges (${earnedCount} of 6)` })),
+    el('div', { class: 'badge-grid' }, s.badges.map(b => el('div', { class: `badge-cell ${b.earned ? 'earned' : 'locked'}` },
+      el('div', { class: 'badge-head' },
+        el('span', { textContent: b.earned ? '[✓]' : '[ ]', style: `color:${b.earned ? 'var(--mangrove)' : 'var(--muted)'}` }),
+        el('span', { textContent: b.name })),
+      el('div', { class: 'badge-desc', textContent: b.rule })))),
+    el('div', { class: 'section-hd' }, el('h2', { textContent: 'Recent verified actions' })),
+    s.recent.length
+      ? el('ul', { class: 'list' }, s.recent.map(r => el('li', {},
+          el('div', { class: 'feed-row' },
+            typeBadge(actionKind(r.action)),
+            el('div', { class: 'feed-main' },
+              el('div', { class: 'feed-title-text', style: 'font-weight:500', textContent: label(r.action) }),
+              el('div', { class: 'feed-sub', textContent: r.note || '' })),
+            el('div', { class: 'feed-end' },
+              r.delta > 0 ? el('strong', { class: 'c-ochre-ink', textContent: `+${r.delta}` }) : el('span', { class: 'sub', textContent: '0 pts' }),
+              el('span', { class: 'sub', textContent: relTime(r.created_at) }))))))
+      : el('p', { class: 'empty', textContent: 'Your first record, clean exit, or event check-in shows here.' }),
+    el('div', { class: 'actions' },
+      el('button', {
+        class: 'btn btn-outline',
+        textContent: 'Sign out',
+        onclick: async () => { await D.signOut(); window.dispatchEvent(new Event('app:refresh')); go('#/'); },
+      }))));
 }

@@ -4,7 +4,7 @@ export const SUPABASE_URL = 'https://vazlhipnolbkbuaykqzi.supabase.co';
 // Supabase "publishable" key: made for browser code. Row Level Security does the protecting.
 export const SUPABASE_ANON_KEY = 'sb_publishable_082Y8GEj-ihrA7L3yFUaBg_GVU4pWyr';
 export const CONSENT_VERSION = 'p0-2026-12-15';
-export const AI_ENABLED = false; // turns on once the suggest Edge Function is deployed
+export const AI_ENABLED = true; // backed by Supabase `suggest` Edge Function + Gemini API
 export const DATASET_NAME = 'Dhafra Watch field records';
 export const STUDY_BOX = { swLat: 22.6, swLng: 51.5, neLat: 24.75, neLng: 54.6 };
 export const configured = () => !SUPABASE_URL.startsWith('REPLACE');

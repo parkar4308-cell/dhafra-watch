@@ -1,0 +1,354 @@
+// Shared view helpers, bottom sheets (Site Picker, Quick Start, Confirm/Clean, Export), and map helpers.
+import { el, say, busy, openSheet, closeSheet, typeBadge, statusPill, relTime, friendlyError } from './ui.js';
+import { takePhoto } from './camera.js';
+import { getFix } from './geo.js';
+import * as D from './data.js';
+import { buildCsv, buildPublicCsv } from './export.js';
+import { DATASET_NAME } from './config.js';
+
+export const COLORS = { litter: '#B7791F', sighting: '#2F6B3F', inat: '#0E5A6E' };
+export const LITTER = [
+  ['plastic', 'Plastic'],
+  ['fishing_net_or_line', 'Net or line'],
+  ['cans_or_metal', 'Cans, metal'],
+  ['glass', 'Glass'],
+  ['charcoal_or_food', 'Charcoal, food'],
+  ['other_litter', 'Other'],
+];
+export const GROUPS = [
+  ['bird', 'Bird'],
+  ['reptile', 'Reptile'],
+  ['mammal', 'Mammal'],
+  ['marine', 'Marine'],
+  ['insect', 'Insect'],
+  ['plant', 'Plant'],
+  ['other', 'Other'],
+];
+
+export const state = {
+  siteSlug: localStorage.getItem('dhafra:site') || 'mirfa-beach',
+  lastFix: null,
+  lastKind: localStorage.getItem('dhafra:kind') || 'litter',
+};
+
+export const setActiveSiteSlug = slug => {
+  state.siteSlug = slug;
+  localStorage.setItem('dhafra:site', slug);
+};
+
+export function roleTopbarPill(profile) {
+  if (profile && profile.role !== 'member' && !profile.anonymous) {
+    return el('a', { class: 'role-pill is-research', href: '#/research', textContent: 'Research' });
+  }
+  return el('a', { class: 'role-pill', href: '#/passport', textContent: profile?.display_name || 'Camper' });
+}
+
+export function leafletMap(node, center = [23.85, 53.35], zoom = 8) {
+  if (typeof L === 'undefined') {
+    node.textContent = 'Map unavailable offline.';
+    return null;
+  }
+  const m = L.map(node, { zoomControl: false, attributionControl: true }).setView(center, zoom);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 18,
+    attribution: '&copy; OpenStreetMap',
+  }).addTo(m);
+  setTimeout(() => m.invalidateSize(), 60);
+  return m;
+}
+
+export const dot = (lat, lng, color, r = 7) =>
+  L.circleMarker([lat, lng], { radius: r, color: '#EEF0EA', weight: 2, fillColor: color, fillOpacity: 0.95 });
+
+// Sensitive species are rendered as a 0.2 deg obscuring cell (never a pinpoint) on public maps.
+export function sensitiveCellLayer(lat, lng) {
+  const cell = 0.2;
+  const bLat = Math.floor(lat / cell) * cell;
+  const bLng = Math.floor(lng / cell) * cell;
+  return L.rectangle([[bLat, bLng], [bLat + cell, bLng + cell]], {
+    color: '#2F6B3F',
+    weight: 1.5,
+    dashArray: '4 4',
+    fillColor: '#2F6B3F',
+    fillOpacity: 0.14,
+  });
+}
+
+export function litterLabel(r) {
+  const found = LITTER.find(([k]) => k === r.litter_type);
+  return r.label || r.user_choice || found?.[1] || r.litter_type || 'Litter';
+}
+
+export function wildlifeLabel(r) {
+  const found = GROUPS.find(([k]) => k === r.taxon_group);
+  return r.label || r.user_choice || r.species_text || found?.[1] || r.taxon_group || 'Wildlife';
+}
+
+export function recordLabel(r) {
+  return r.kind === 'litter' ? litterLabel(r) : wildlifeLabel(r);
+}
+
+// Joins open litter with non-sensitive wildlife sightings using rank.js
+export function rankOpenLitter(reports, inat = []) {
+  if (typeof window.rankLitter !== 'function') return [];
+  const openLitter = (reports || [])
+    .filter(r => r.kind === 'litter' && r.status !== 'closed' && r.lat != null && r.lng != null)
+    .map(r => ({ ...r, title: recordLabel(r) }));
+  if (!openLitter.length) return [];
+
+  const animals = [
+    ...(reports || [])
+      .filter(r => r.kind === 'sighting' && !r.is_sensitive && r.lat != null && r.lng != null)
+      .map(r => ({ lat: r.lat, lng: r.lng, name: recordLabel(r), hidden: false })),
+    ...(inat || [])
+      .filter(o => o.lat != null && o.lng != null)
+      .map(o => ({ lat: o.lat, lng: o.lng, name: o.common_name || o.taxon_name || 'Wildlife', hidden: false })),
+  ];
+  return window.rankLitter(openLitter, animals);
+}
+
+// Value-first Quick Start sheet: runs only at the moment of the first save/check-in.
+export function ensureContributor(onReady) {
+  return new Promise(async resolve => {
+    const p = await D.profile().catch(() => null);
+    if (p && p.consent_at) {
+      if (onReady) await onReady(p);
+      resolve(p);
+      return;
+    }
+    const nameInput = el('input', {
+      type: 'text', maxLength: 30, value: p?.display_name || 'Camper',
+      placeholder: 'Your first name or nickname', autocomplete: 'nickname',
+    });
+    const consent = el('input', { type: 'checkbox' });
+    const btn = el('button', { class: 'btn btn-primary', textContent: 'Save and continue' });
+    let finished = false;
+    openSheet({
+      title: 'Before we save',
+      onClose: () => { if (!finished) resolve(null); },
+      body: close => {
+        btn.onclick = async () => {
+          if (!nameInput.value.trim()) return say('Enter a name or nickname first.');
+          if (!consent.checked) return say('Tick the agreement box to continue.');
+          const undo = busy(btn, 'Starting…');
+          try {
+            await D.startAnonymous(nameInput.value.trim());
+            finished = true;
+            close();
+            window.dispatchEvent(new Event('app:refresh'));
+            const prof = await D.profile().catch(() => ({ display_name: nameInput.value.trim(), consent_at: new Date().toISOString() }));
+            if (onReady) await onReady(prof);
+            resolve(prof);
+          } catch (e) {
+            undo();
+            say(friendlyError(e));
+          }
+        };
+        return el('div', { class: 'pad-y stack' },
+          el('p', { class: 'sub', textContent: 'No email needed. Your name shows on your passport only. EXIF GPS metadata is stripped from photos.' }),
+          el('label', { class: 'field' }, 'Nickname', nameInput),
+          el('label', { class: 'check' }, consent,
+            el('span', { textContent: 'I am 18+. I will photograph the ground, litter and wildlife, not people. Records are shared as CC BY 4.0 open data with sensitive species blurred.' })),
+          btn);
+      },
+    });
+  });
+}
+
+// Site Picker Sheet with optional GPS locate + "Start a new spot here"
+export async function openSitePickerSheet(onSelect) {
+  const sites = await D.siteList().catch(() => []);
+  const distKm = (a, b) => (typeof window.distanceKm === 'function' ? window.distanceKm(a, b) : null);
+
+  openSheet({
+    title: 'Choose an Al Dhafra site',
+    body: close => {
+      const listEl = el('ul', { class: 'list' });
+      const drawList = () => {
+        const sorted = [...sites].map(s => ({
+          ...s,
+          km: state.lastFix && s.lat != null ? distKm(state.lastFix, s) : null,
+        })).sort((a, b) => (a.km ?? 9999) - (b.km ?? 9999));
+
+        listEl.replaceChildren(...sorted.map(s => el('li', {},
+          el('button', {
+            class: 'feed-row',
+            onclick: () => {
+              setActiveSiteSlug(s.slug);
+              close();
+              if (onSelect) onSelect(s);
+            },
+          },
+          el('div', { class: 'feed-main' },
+            el('div', { class: 'feed-title' }, el('span', { textContent: s.name_en })),
+            el('div', { class: 'feed-sub', textContent: s.km != null ? `${s.kind} · ${s.km.toFixed(1)} km away` : s.kind })),
+          s.slug === state.siteSlug ? el('span', { class: 'status-pill status-confirmed', textContent: 'Active' }) : null))));
+      };
+      drawList();
+
+      const locateBtn = el('button', { class: 'btn btn-outline btn-sm', textContent: 'Use my GPS to find nearest' });
+      const spotBox = el('div', { class: 'stack', hidden: true });
+      const spotName = el('input', { type: 'text', maxLength: 40, placeholder: 'Mirfa north camp' });
+      const createBtn = el('button', { class: 'btn btn-primary btn-sm', textContent: 'Start a new 500 m spot here' });
+
+      createBtn.onclick = async () => {
+        if (!state.lastFix) return;
+        const ok = await ensureContributor();
+        if (!ok) return;
+        const undo = busy(createBtn, 'Creating…');
+        try {
+          const s = await D.createSpot(state.lastFix, spotName.value);
+          setActiveSiteSlug(s.slug);
+          close();
+          if (onSelect) onSelect(s);
+        } catch (e) {
+          undo();
+          say(friendlyError(e));
+        }
+      };
+      spotBox.append(el('label', { class: 'field' }, 'Not near an existing site? Start one here', spotName), createBtn);
+
+      locateBtn.onclick = async () => {
+        const undo = busy(locateBtn, 'Checking GPS…');
+        try {
+          state.lastFix = await getFix({ timeoutMs: 7000, goodEnoughM: 30 });
+          const near = await D.nearestSite(state.lastFix).catch(() => null);
+          drawList();
+          if (near) {
+            setActiveSiteSlug(near.slug);
+            say(`Nearest site: ${near.name_en}`);
+            close();
+            if (onSelect) onSelect(near);
+          } else {
+            undo();
+            locateBtn.textContent = `GPS ±${Math.round(state.lastFix.accuracy)} m — no existing site within 500 m`;
+            spotBox.hidden = false;
+          }
+        } catch (e) {
+          undo();
+          say(friendlyError(e));
+        }
+      };
+
+      return el('div', {},
+        el('div', { class: 'pad-y stack' }, locateBtn, spotBox),
+        listEl);
+    },
+  });
+}
+
+// Confirm (+5 pts to reporter) or Mark Cleaned (+20 pts with after photo) sheet
+export async function openConfirmCleanSheet(report, siteName, onDone) {
+  const thumbUrl = report.photo_path ? await D.photoUrl(report.photo_path).catch(() => null) : null;
+  openSheet({
+    title: 'Check this report',
+    body: close => {
+      const confirmBtn = el('button', {
+        class: 'btn btn-primary',
+        textContent: report.status === 'confirmed' ? 'Already confirmed' : 'Confirm it is there (+5 pts to reporter)',
+        disabled: report.status !== 'new',
+      });
+      const cleanBtn = el('button', {
+        class: 'btn btn-outline',
+        textContent: 'I cleaned it — take after photo (+20 pts)',
+        hidden: report.kind !== 'litter' || report.status === 'closed',
+      });
+
+      confirmBtn.onclick = async () => {
+        const p = await ensureContributor();
+        if (!p) return;
+        const undo = busy(confirmBtn, 'Confirming…');
+        try {
+          await D.confirmReport(report.id);
+          say('Confirmed. +5 points awarded to the original reporter.');
+          close();
+          window.dispatchEvent(new Event('app:refresh'));
+          if (onDone) onDone();
+        } catch (e) {
+          undo();
+          say(friendlyError(e));
+        }
+      };
+
+      cleanBtn.onclick = async () => {
+        const p = await ensureContributor();
+        if (!p) return;
+        const photo = await takePhoto('Photograph the spot after cleaning');
+        if (!photo) return;
+        const undo = busy(cleanBtn, 'Verifying clean-up…');
+        try {
+          const fix = await getFix({ timeoutMs: 7000 }).catch(() => null);
+          const res = await D.closeLitterReport({ reportId: report.id, photo, fix });
+          say(res.own_report
+            ? 'Marked cleaned. Cleaning your own report earns 0 points.'
+            : `Marked cleaned. +${res.points_earned} points added to your passport.`);
+          close();
+          window.dispatchEvent(new Event('app:refresh'));
+          if (onDone) onDone();
+        } catch (e) {
+          undo();
+          say(friendlyError(e));
+        }
+      };
+
+      return el('div', { class: 'pad-y stack' },
+        thumbUrl ? el('div', { class: 'photo', style: 'border-radius:10px' }, el('img', { src: thumbUrl, alt: recordLabel(report) })) : null,
+        el('div', { style: 'display:flex;align-items:center;gap:8px' },
+          typeBadge(report.kind),
+          el('h3', { textContent: recordLabel(report) }),
+          statusPill(report.status)),
+        el('p', { class: 'sub', textContent: `${siteName || 'Al Dhafra'} · ${relTime(report.observed_at)}` }),
+        report.is_sensitive
+          ? el('p', { class: 'sub', textContent: 'Sensitive wildlife: exact coordinates and photo are hidden from the public.' })
+          : null,
+        el('p', { class: 'sub', textContent: 'Two-person rule: you cannot confirm your own report, and cleaning your own litter report earns 0 points.' }),
+        confirmBtn,
+        cleanBtn);
+    },
+  });
+}
+
+// Export sheet (Public CC BY CSV or logged Researcher Darwin Core CSV)
+export function openExportSheet({ rows, exact, siteNames = {} }) {
+  openSheet({
+    title: exact ? `Export ${rows.length} exact records` : `Export ${rows.length} public records`,
+    body: close => {
+      const pledge = el('input', { type: 'checkbox', checked: !exact });
+      const btn = el('button', { class: 'btn btn-primary', textContent: 'Download Darwin Core CSV' });
+      btn.onclick = async () => {
+        if (exact && !pledge.checked) return say('Confirm the data-use terms before downloading exact coordinates.');
+        const undo = busy(btn, 'Preparing CSV…');
+        try {
+          let csv;
+          if (exact) {
+            const withPhotos = rows.map(r => ({ ...r, photo_url: r.photo_path ? `photo:${r.photo_path}` : '' }));
+            csv = buildCsv(withPhotos, { exact: true, dataset: DATASET_NAME });
+            await D.logResearchExport(rows.length, { exact: true });
+          } else {
+            csv = buildPublicCsv(rows, { siteNames, dataset: `${DATASET_NAME} (CC BY public)` });
+          }
+          const a = el('a', {
+            href: URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })),
+            download: `dhafra-${exact ? 'research' : 'public'}-${new Date().toISOString().slice(0, 10)}.csv`,
+          });
+          document.body.append(a);
+          a.click();
+          a.remove();
+          say(`Downloaded ${rows.length} records.`);
+          close();
+        } catch (e) {
+          undo();
+          say(friendlyError(e));
+        }
+      };
+
+      return el('div', { class: 'pad-y stack' },
+        el('p', { class: 'sub', textContent: exact
+          ? 'Columns follow Darwin Core with CC BY 4.0 licence and citation headers.'
+          : 'Public CC BY 4.0 export: sensitive species are generalised and observer IDs are stripped.' }),
+        exact ? el('label', { class: 'check' }, pledge,
+          el('span', { textContent: 'I will not re-share exact coordinates of sensitive species. This download is logged.' })) : null,
+        btn);
+    },
+  });
+}

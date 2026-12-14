@@ -1,0 +1,223 @@
+// Events screen (#/events) and Host Event sheet (including URL / flyer AI extraction).
+import { el, say, render, busy, setTopbar, openSheet, statusPill, fmtWhen, friendlyError } from './ui.js';
+import { takePhoto } from './camera.js';
+import * as D from './data.js';
+import { ensureContributor, roleTopbarPill } from './views-shared.js';
+
+export async function eventsView() {
+  const [profile, events, rsvps, sites] = await Promise.all([
+    D.profile().catch(() => null),
+    D.listEvents().catch(() => []),
+    D.myEventRsvps().catch(() => []),
+    D.siteList().catch(() => []),
+  ]);
+
+  const hostBtn = el('button', { class: 'top-pill', textContent: '+ Host', onclick: () => openHostSheet(sites, eventsView) });
+  setTopbar({ title: 'Events', right: [hostBtn, roleTopbarPill(profile)] });
+
+  const rsvpMap = new Map(rsvps.map(r => [r.event_id, r]));
+  let tab = 'upcoming';
+
+  const chips = el('div', { class: 'chips pad', style: 'padding-bottom:10px' });
+  const listEl = el('ul', { class: 'list' });
+
+  function draw() {
+    const filtered = tab === 'mine' ? events.filter(e => rsvpMap.has(e.id)) : events;
+    if (!filtered.length) {
+      listEl.replaceChildren(el('li', {
+        class: 'empty',
+        textContent: tab === 'mine'
+          ? 'You have not RSVP’d to any events yet.'
+          : 'No upcoming events yet. Tap + Host to add an Al Dhafra clean-up or walk.',
+      }));
+      return;
+    }
+
+    listEl.replaceChildren(...filtered.map(ev => {
+      const rsvp = rsvpMap.get(ev.id);
+      const going = !!rsvp;
+      const checkedIn = !!rsvp?.checked_in_at;
+
+      const rsvpBtn = el('button', {
+        class: going ? 'btn btn-outline btn-sm' : 'btn btn-primary btn-sm',
+        textContent: going ? 'Going (undo)' : 'RSVP',
+        disabled: checkedIn,
+        onclick: async () => {
+          const p = await ensureContributor();
+          if (!p) return;
+          const undo = busy(rsvpBtn, 'Saving…');
+          try {
+            const res = await D.rsvpEvent(ev.id);
+            if (res.going) {
+              rsvpMap.set(ev.id, { event_id: ev.id, checked_in_at: null });
+              ev.going_count = (ev.going_count || 0) + 1;
+            } else {
+              rsvpMap.delete(ev.id);
+              ev.going_count = Math.max(0, (ev.going_count || 1) - 1);
+            }
+            draw();
+          } catch (e) {
+            undo();
+            say(friendlyError(e));
+          }
+        },
+      });
+
+      const rightBtn = ev.luma_url && !going
+        ? el('a', { class: 'btn btn-outline btn-sm', href: ev.luma_url, target: '_blank', rel: 'noopener noreferrer', textContent: 'Open on Luma' })
+        : el('button', {
+            class: checkedIn ? 'btn btn-outline btn-sm' : 'btn btn-mangrove btn-sm',
+            textContent: checkedIn ? 'Checked in (+10)' : 'Check in (+10)',
+            disabled: checkedIn,
+            onclick: async () => {
+              const p = await ensureContributor();
+              if (!p) return;
+              const undo = busy(rightBtn, 'Checking in…');
+              try {
+                const res = await D.checkinEvent(ev.id);
+                rsvpMap.set(ev.id, { event_id: ev.id, checked_in_at: new Date().toISOString() });
+                say(`Checked in! +${res.points_earned} points added to your passport.`);
+                draw();
+              } catch (e) {
+                undo();
+                say(friendlyError(e));
+              }
+            },
+          });
+
+      return el('li', { style: 'padding:14px 16px' },
+        el('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px' },
+          el('span', { class: 'sub', textContent: fmtWhen(ev.starts_at) }),
+          statusPill(ev.status)),
+        el('h3', { style: 'margin-top:4px', textContent: ev.title }),
+        el('p', {
+          class: 'sub',
+          style: 'margin-top:2px',
+          textContent: `${ev.site_name || ev.location_text || 'Al Dhafra'} · ${ev.going_count || 0} going${ev.organiser_name ? ' · ' + ev.organiser_name : ''}`,
+        }),
+        ev.description ? el('p', { class: 'sub', style: 'margin-top:6px;color:var(--ink)', textContent: ev.description }) : null,
+        el('div', { class: 'btn-row', style: 'margin-top:10px' }, rsvpBtn, rightBtn));
+    }));
+  }
+
+  [['upcoming', 'Upcoming'], ['mine', 'My RSVPs']].forEach(([v, label]) => {
+    const b = el('button', {
+      textContent: label,
+      'aria-pressed': String(v === tab),
+      onclick: () => {
+        tab = v;
+        chips.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+        draw();
+      },
+    });
+    chips.append(b);
+  });
+
+  draw();
+  render(el('div', {}, chips, listEl));
+}
+
+function openHostSheet(sites, onCreated) {
+  openSheet({
+    title: 'Host or import an event',
+    body: close => {
+      const urlInput = el('input', { type: 'url', placeholder: 'Paste Luma or event link (optional)' });
+      const importBtn = el('button', { class: 'btn btn-outline btn-sm', textContent: 'Auto-fill from link' });
+      const flyerBtn = el('button', { class: 'btn btn-outline btn-sm', textContent: 'Snap event flyer' });
+
+      const title = el('input', { type: 'text', maxLength: 120, placeholder: 'Mirfa Saturday Clean-up', required: true });
+      const starts = el('input', { type: 'datetime-local', value: new Date(Date.now() + 86400000 * 3).toISOString().slice(0, 16) });
+      const siteSelect = el('select', {},
+        el('option', { value: '', textContent: 'General Al Dhafra' }),
+        ...sites.map(s => el('option', { value: s.id, textContent: s.name_en })));
+      const location = el('input', { type: 'text', maxLength: 120, placeholder: 'Mirfa north shore car park' });
+      const category = el('select', {},
+        ['cleanup', 'wildlife', 'camping', 'restoration', 'other'].map(c => el('option', { value: c, textContent: c })));
+      const organiser = el('input', { type: 'text', maxLength: 80, placeholder: 'Community group or your name' });
+      const desc = el('textarea', { maxLength: 600, placeholder: 'What to bring, meeting point, safety notes' });
+
+      const fillFromExtracted = ev => {
+        if (!ev) return say('AI extraction is offline right now — fill the fields below.');
+        if (ev.is_environment_event === false) return say('That did not look like an environmental event.');
+        if (ev.title) title.value = ev.title;
+        if (ev.starts_at) starts.value = new Date(ev.starts_at).toISOString().slice(0, 16);
+        if (ev.location_text) location.value = ev.location_text;
+        if (ev.organiser_name) organiser.value = ev.organiser_name;
+        if (ev.description) desc.value = ev.description;
+        if (ev.category) category.value = ev.category;
+        if (ev.site_slug) {
+          const match = sites.find(s => s.slug === ev.site_slug);
+          if (match) siteSelect.value = match.id;
+        }
+        say('Event details filled from AI.');
+      };
+
+      importBtn.onclick = async () => {
+        if (!urlInput.value.trim()) return say('Paste a public event URL first.');
+        const p = await ensureContributor();
+        if (!p) return;
+        const undo = busy(importBtn, 'Reading…');
+        const ev = await D.extractEventInfo({ url: urlInput.value.trim() });
+        undo();
+        fillFromExtracted(ev);
+      };
+
+      flyerBtn.onclick = async () => {
+        const p = await ensureContributor();
+        if (!p) return;
+        const photo = await takePhoto('Photograph the WhatsApp or poster flyer');
+        if (!photo) return;
+        const undo = busy(flyerBtn, 'Reading flyer…');
+        const b64 = await new Promise((res, rej) => {
+          const r = new FileReader();
+          r.onload = () => res(String(r.result).split(',')[1] || '');
+          r.onerror = rej;
+          r.readAsDataURL(photo.blob);
+        });
+        const ev = await D.extractEventInfo({ imageB64: b64 });
+        undo();
+        fillFromExtracted(ev);
+      };
+
+      const saveBtn = el('button', { class: 'btn btn-primary', textContent: 'Publish event (unverified)' });
+      saveBtn.onclick = async () => {
+        if (!title.value.trim()) return say('Enter an event title.');
+        const p = await ensureContributor();
+        if (!p) return;
+        const undo = busy(saveBtn, 'Saving…');
+        try {
+          await D.createEvent({
+            title: title.value.trim(),
+            startsAt: new Date(starts.value).toISOString(),
+            siteId: siteSelect.value || null,
+            locationText: location.value.trim(),
+            description: desc.value.trim(),
+            lumaUrl: urlInput.value.trim() || null,
+            organiserName: organiser.value.trim(),
+            category: category.value,
+          });
+          say('Event posted as Unverified.');
+          close();
+          if (onCreated) onCreated();
+        } catch (e) {
+          undo();
+          say(friendlyError(e));
+        }
+      };
+
+      return el('div', { class: 'pad-y stack' },
+        el('label', { class: 'field' }, 'Import from Luma / web link or flyer', urlInput),
+        el('div', { class: 'btn-row' }, importBtn, flyerBtn),
+        el('hr', { class: 'divider' }),
+        el('label', { class: 'field' }, 'Title', title),
+        el('label', { class: 'field' }, 'Date & time', starts),
+        el('label', { class: 'field' }, 'Al Dhafra site', siteSelect),
+        el('label', { class: 'field' }, 'Meeting point', location),
+        el('label', { class: 'field' }, 'Category', category),
+        el('label', { class: 'field' }, 'Organiser', organiser),
+        el('label', { class: 'field' }, 'Details', desc),
+        el('p', { class: 'sub', textContent: 'Community events show as Unverified until reviewed or attended.' }),
+        saveBtn);
+    },
+  });
+}

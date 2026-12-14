@@ -1,6 +1,6 @@
 // Every call to Supabase lives here. Row Level Security on the server decides what each person may read or write.
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm';
-import { SUPABASE_URL, SUPABASE_ANON_KEY, CONSENT_VERSION, configured } from './config.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, CONSENT_VERSION, AI_ENABLED, configured } from './config.js';
 import { saveDraft, dropDraft, allDrafts } from './queue.js';
 
 export const supa = configured()
@@ -10,29 +10,52 @@ export const supa = configured()
 const need = () => { if (!supa) throw new Error('The app is not connected to its database yet.'); };
 const check = ({ data, error }) => { if (error) throw new Error(error.message); return data; };
 
+export function isMigrationMissing(err) {
+  return /does not exist|schema cache|PGRST202|42883|42P01/i.test(String(err?.message || err || ''));
+}
+
+const FALLBACK_COORDS = {
+  'mirfa-beach': { lat: 24.12, lng: 53.44, radius_m: 3000 },
+  'tal-moreeb': { lat: 22.99, lng: 54.35, radius_m: 5000 },
+  'marawah-coast': { lat: 24.28, lng: 53.26, radius_m: 4000 },
+  'sir-bani-yas-shore': { lat: 24.33, lng: 52.60, radius_m: 4000 },
+};
+
+const photoCache = new Map();
+const missing0011 = { sites: false, events: false, requests: false };
+
 // ---------- people ----------
 export async function session() {
   if (!supa) return null;
   const { data } = await supa.auth.getSession();
   return data.session;
 }
+
 export async function profile() {
   const s = await session();
   if (!s) return null;
   const rows = check(await supa.from('profiles').select('id, display_name, role, consent_at').eq('id', s.user.id).limit(1));
   return rows[0] ? { ...rows[0], anonymous: !!s.user.is_anonymous } : null;
 }
+
 export async function startAnonymous(displayName) {
   need();
+  const clean = (displayName || 'Visitor').trim().slice(0, 30) || 'Visitor';
   const s = await session();
-  if (!s) check(await supa.auth.signInAnonymously({ options: { data: { display_name: displayName } } }));
+  if (!s) check(await supa.auth.signInAnonymously({ options: { data: { display_name: clean } } }));
   const { data } = await supa.auth.getUser();
-  check(await supa.from('profiles').update({ display_name: displayName, consent_version: CONSENT_VERSION, consent_at: new Date().toISOString() }).eq('id', data.user.id));
+  check(await supa.from('profiles').update({
+    display_name: clean,
+    consent_version: CONSENT_VERSION,
+    consent_at: new Date().toISOString(),
+  }).eq('id', data.user.id));
 }
+
 export async function signInResearcher(email, password) {
   need();
   check(await supa.auth.signInWithPassword({ email, password }));
 }
+
 export async function signOut() { if (supa) await supa.auth.signOut(); }
 
 // ---------- sites ----------
@@ -40,21 +63,31 @@ export async function nearestSite(fix) {
   need();
   return check(await supa.rpc('nearest_site', { p_lat: fix.lat, p_lng: fix.lng }));
 }
+
 export async function createSpot(fix, name) {
   need();
   return check(await supa.rpc('create_spot', { p_lat: fix.lat, p_lng: fix.lng, p_name: name }));
 }
+
 export async function siteSummary(slug) {
   need();
   return check(await supa.rpc('site_summary', { p_slug: slug }));
 }
+
 export async function siteList() {
   need();
-  return check(await supa.from('sites').select('slug, name_en, kind').order('name_en'));
+  if (!missing0011.sites) {
+    const { data, error } = await supa.from('sites_public').select('*').order('name_en');
+    if (!error && data) return data;
+    if (error && isMigrationMissing(error)) missing0011.sites = true;
+  }
+  const rows = check(await supa.from('sites').select('id, slug, name_en, name_ar, kind, radius_m, rules_note').order('name_en'));
+  return rows.map(s => ({ ...s, ...(FALLBACK_COORDS[s.slug] || { lat: 23.6, lng: 53.4 }) }));
 }
-export async function sitePublicRecords(siteId) {
+
+export async function sitePublicRecords(siteId, limit = 30) {
   need();
-  return check(await supa.from('reports_public').select('*').eq('site_id', siteId).order('observed_at', { ascending: false }).limit(30));
+  return check(await supa.from('reports_public').select('*').eq('site_id', siteId).order('observed_at', { ascending: false }).limit(limit));
 }
 
 // ---------- photos ----------
@@ -63,10 +96,14 @@ async function uploadPhoto(uid, folder, photo) {
   check(await supa.storage.from('photos').upload(path, photo.blob, { contentType: 'image/jpeg', upsert: false }));
   return path;
 }
+
 export async function photoUrl(path) {
   if (!supa || !path) return null;
+  if (photoCache.has(path)) return photoCache.get(path);
   const { data } = await supa.storage.from('photos').createSignedUrl(path, 3600);
-  return data?.signedUrl || null;
+  const url = data?.signedUrl || null;
+  if (url) photoCache.set(path, url);
+  return url;
 }
 
 // ---------- trips ----------
@@ -75,6 +112,7 @@ export async function openTrip() {
   const rows = check(await supa.from('trips').select('*').eq('result', 'open').limit(1));
   return rows[0] || null;
 }
+
 export async function checkIn({ siteId, groupSize, fix, photo }) {
   need();
   const uid = (await session()).user.id;
@@ -86,6 +124,7 @@ export async function checkIn({ siteId, groupSize, fix, photo }) {
   };
   return check(await supa.from('trips').insert(row).select().single());
 }
+
 export async function checkOut({ tripId, fix, photo, leftLitter }) {
   need();
   const uid = (await session()).user.id;
@@ -96,17 +135,27 @@ export async function checkOut({ tripId, fix, photo, leftLitter }) {
   }).eq('id', tripId).select().single());
 }
 
-// ---------- reports (with the offline draft fallback) ----------
+export async function tripLedgerPoints(tripId) {
+  if (!supa || !(await session())) return 0;
+  const rows = check(await supa.from('points_ledger').select('delta').eq('source_table', 'trips').eq('source_id', tripId).limit(1));
+  return rows[0]?.delta ?? 0;
+}
+
+// ---------- reports + peer confirm + clean-up closure ----------
 async function sendReport(draft) {
   const uid = (await session()).user.id;
   const photo_path = draft.blob ? await uploadPhoto(uid, 'report', { blob: draft.blob }) : null;
-  const { error } = await supa.from('reports').insert({ ...draft.row, photo_path });
-  // 23505 = already saved on an earlier try (same id): treat as sent
-  if (error && error.code !== '23505') throw new Error(error.message);
+  const rows = draft.rows || [draft.row];
+  for (const r of rows) {
+    const { error } = await supa.from('reports').insert({ ...r, photo_path });
+    if (error && error.code !== '23505') throw new Error(error.message);
+  }
 }
-export async function addReport(row, photo) {
+
+export async function addReport(rowOrRows, photo) {
   need();
-  const draft = { id: row.id, row, blob: photo?.blob || null, savedAt: Date.now() };
+  const rows = Array.isArray(rowOrRows) ? rowOrRows : [rowOrRows];
+  const draft = { id: rows[0].id, rows, blob: photo?.blob || null, savedAt: Date.now() };
   try {
     await sendReport(draft);
     return { sent: true };
@@ -115,20 +164,120 @@ export async function addReport(row, photo) {
     return { sent: false, reason: e.message };
   }
 }
+
 export async function retryDrafts() {
   if (!supa || !(await session())) return 0;
   let sent = 0;
   for (const d of await allDrafts()) {
-    try { await sendReport(d); await dropDraft(d.id); sent++; } catch (e) { /* stays for next time */ }
+    try { await sendReport(d); await dropDraft(d.id); sent++; } catch (_e) { /* stays for next time */ }
   }
   return sent;
 }
 export const draftCount = async () => (await allDrafts()).length;
 
+export async function confirmReport(reportId) {
+  need();
+  return check(await supa.rpc('confirm_report', { p_report_id: reportId }));
+}
+
+export async function closeLitterReport({ reportId, photo, fix }) {
+  need();
+  const uid = (await session()).user.id;
+  const path = await uploadPhoto(uid, 'report', photo);
+  return check(await supa.rpc('close_litter_report', {
+    p_report_id: reportId,
+    p_photo_path: path,
+    p_photo_hash: photo.hash,
+    p_lat: fix?.lat ?? null,
+    p_lng: fix?.lng ?? null,
+  }));
+}
+
+export async function reviewReport({ reportId, verdict, expertChoice = null, organismId = null }) {
+  need();
+  return check(await supa.rpc('review_report', {
+    p_report_id: reportId,
+    p_verdict: verdict,
+    p_expert_choice: expertChoice,
+    p_organism_id: organismId,
+  }));
+}
+
 // ---------- passport ----------
 export async function myLedger() {
   if (!supa || !(await session())) return [];
-  return check(await supa.from('points_ledger').select('action, delta, note, created_at').order('created_at', { ascending: false }).limit(200));
+  return check(await supa.from('points_ledger').select('action, delta, note, source_table, source_id, created_at').order('created_at', { ascending: false }).limit(200));
+}
+
+// ---------- events ----------
+export async function listEvents() {
+  if (!supa || missing0011.events) return [];
+  const { data, error } = await supa.from('events_public').select('*').order('starts_at', { ascending: true }).limit(100);
+  if (error) {
+    if (isMigrationMissing(error)) { missing0011.events = true; return []; }
+    throw new Error(error.message);
+  }
+  return data || [];
+}
+
+export async function myEventRsvps() {
+  if (!supa || !(await session())) return [];
+  const { data, error } = await supa.from('event_rsvps').select('event_id, checked_in_at');
+  if (error) return [];
+  return data || [];
+}
+
+export async function createEvent(payload) {
+  need();
+  return check(await supa.rpc('create_event', {
+    p_title: payload.title,
+    p_starts_at: payload.startsAt,
+    p_site_id: payload.siteId || null,
+    p_location_text: payload.locationText || null,
+    p_description: payload.description || null,
+    p_luma_url: payload.lumaUrl || null,
+    p_organiser_name: payload.organiserName || null,
+    p_category: payload.category || 'cleanup',
+  }));
+}
+
+export async function rsvpEvent(eventId) {
+  need();
+  return check(await supa.rpc('rsvp_event', { p_event_id: eventId }));
+}
+
+export async function checkinEvent(eventId) {
+  need();
+  return check(await supa.rpc('checkin_event', { p_event_id: eventId }));
+}
+
+// ---------- observation requests & export log ----------
+export async function listObservationRequests(siteId = null) {
+  if (!supa || missing0011.requests) return [];
+  let q = supa.from('observation_requests').select('*').eq('active', true).order('created_at', { ascending: false }).limit(30);
+  if (siteId) q = q.eq('site_id', siteId);
+  const { data, error } = await q;
+  if (error) {
+    if (isMigrationMissing(error)) missing0011.requests = true;
+    return [];
+  }
+  return data || [];
+}
+
+export async function createObservationRequest({ siteId, taxonGroup, title, instructions, targetUntil }) {
+  need();
+  return check(await supa.rpc('create_observation_request', {
+    p_site_id: siteId,
+    p_taxon_group: taxonGroup,
+    p_title: title,
+    p_instructions: instructions || null,
+    p_target_until: targetUntil || null,
+  }));
+}
+
+export async function logResearchExport(count, filter = {}) {
+  if (!supa) return;
+  await supa.rpc('log_research_export', { p_count: count, p_filter: filter }).catch(() => null);
 }
 
 // ---------- maps and research ----------
@@ -136,15 +285,60 @@ export async function publicRecords() {
   if (!supa) return [];
   return check(await supa.from('reports_public').select('*').order('observed_at', { ascending: false }).limit(500));
 }
+
 export async function inatRecords() {
   if (!supa) return [];
   return check(await supa.from('inat_public').select('*').limit(500));
 }
+
 export async function researchRecords() {
   need();
   return check(await supa.from('researcher_export').select('*').order('captured_at', { ascending: false }).limit(2000));
 }
+
 export async function researchRecord(id) {
   need();
   return check(await supa.from('researcher_export').select('*').eq('id', id).single());
+}
+
+// ---------- Edge Function helpers (degrade cleanly when offline or not deployed) ----------
+export async function askAiSuggestion(photo, kindHint = 'unknown') {
+  if (!supa || !AI_ENABLED || !photo?.blob) return null;
+  try {
+    const b64 = await new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(String(r.result).split(',')[1] || '');
+      r.onerror = rej;
+      r.readAsDataURL(photo.blob);
+    });
+    const { data, error } = await supa.functions.invoke('suggest', {
+      body: { image_b64: b64, photo_hash: photo.hash, kind_hint: kindHint },
+    });
+    if (error) return null;
+    return data?.suggestion || null;
+  } catch (_e) {
+    return null;
+  }
+}
+
+export async function extractEventInfo({ url = null, imageB64 = null } = {}) {
+  if (!supa) return null;
+  try {
+    const { data, error } = await supa.functions.invoke('event-scout', {
+      body: { mode: 'extract', url, image_b64: imageB64 },
+    });
+    if (error) return null;
+    return data?.event || null;
+  } catch (_e) {
+    return null;
+  }
+}
+
+export async function runAnimalReId(reportId) {
+  need();
+  const { data, error } = await supa.functions.invoke('reid-match', {
+    body: { report_id: reportId },
+  });
+  if (error) throw new Error(error.message);
+  return data;
 }

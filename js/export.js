@@ -1,5 +1,5 @@
-// Darwin Core style CSV for researchers. Pure functions: no DOM, no network, so node can test them.
-// Standard Darwin Core terms first, then clearly named extra columns for things Darwin Core has no term for.
+// Darwin Core style CSV for researchers and CC BY 4.0 blurred CSV for the public.
+// Pure functions: no DOM, no network, so Node can test them.
 
 export const DWC_COLUMNS = [
   'occurrenceID', 'basisOfRecord', 'eventDate', 'decimalLatitude', 'decimalLongitude',
@@ -9,11 +9,12 @@ export const DWC_COLUMNS = [
   // extras (not Darwin Core terms)
   'record_kind', 'litter_type', 'item_count', 'taxon_group', 'site_name',
   'ai_label', 'ai_confidence', 'camper_choice', 'expert_choice', 'quality', 'capture_method',
+  'organismID',
 ];
 
 const LICENCE = 'CC BY 4.0';
 
-// A leading quote stops spreadsheets running a typed value as a formula (ported from the old index.html).
+// A leading quote stops spreadsheets running a typed value as a formula.
 export function csvCell(v) {
   let s = v === null || v === undefined ? '' : String(v);
   if (/^[=+\-@]/.test(s) && isNaN(Number(s))) s = "'" + s;
@@ -62,11 +63,12 @@ export function toDwcRow(row, exact = true) {
     expert_choice: row.expert_choice || '',
     quality: row.quality || '',
     capture_method: row.capture_method || '',
+    organismID: row.organism_id || '',
   };
 }
 
 // Citation and licence go in comment lines at the top so the file explains itself.
-export function buildCsv(rows, { exact = true, dataset = 'Al Dhafra field records', version = 'p0', date = new Date() } = {}) {
+export function buildCsv(rows, { exact = true, dataset = 'Al Dhafra field records', version = 'v1', date = new Date() } = {}) {
   const day = date.toISOString().slice(0, 10);
   const header = [
     `# ${dataset}, version ${version}, exported ${day}. Licence: ${LICENCE}.`,
@@ -75,4 +77,27 @@ export function buildCsv(rows, { exact = true, dataset = 'Al Dhafra field record
   ];
   const body = rows.map(r => toDwcRow(r, exact)).map(o => DWC_COLUMNS.map(c => csvCell(o[c])).join(','));
   return [...header, DWC_COLUMNS.join(','), ...body].join('\n') + '\n';
+}
+
+// Public CC BY 4.0 export directly from reports_public (no observer IDs, sensitive coordinates blurred).
+export function buildPublicCsv(rows, { siteNames = {}, dataset = 'Al Dhafra open records', date = new Date() } = {}) {
+  const mapped = (rows || []).map(r => ({
+    id: r.id,
+    kind: r.kind,
+    public_lat: r.lat,
+    public_lng: r.lng,
+    blur_level: r.blur_level,
+    is_sensitive: r.is_sensitive,
+    captured_at: r.observed_at,
+    taxon_group: r.taxon_group,
+    user_choice: r.label,
+    litter_type: r.litter_type,
+    item_count: r.item_count,
+    site_name: siteNames[r.site_id] || '',
+    quality: r.quality,
+    capture_method: '',
+    observer_code: '',
+    note: '',
+  }));
+  return buildCsv(mapped, { exact: false, dataset, date });
 }

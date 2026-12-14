@@ -1,41 +1,57 @@
 import * as V from './views.js';
+import * as VE from './views-events.js';
+import * as VR from './views-research.js';
 import * as D from './data.js';
-import { say } from './ui.js';
+import { say, closeSheet, friendlyError } from './ui.js';
+import { state } from './views-shared.js';
 
 const routes = [
-  [/^#\/?$/, () => V.home(), 'site'],
-  [/^#\/sites$/, () => V.pickSite(), 'site'],
-  [/^#\/site\/([a-z0-9-]+)$/, m => V.site(m[1]), 'site'],
-  [/^#\/start(?:\?next=(.*))?$/, m => V.start(m[1] ? decodeURIComponent(m[1]) : '#/'), 'passport'],
-  [/^#\/checkin\/([a-z0-9-]+)$/, m => V.checkin(m[1]), 'site'],
-  [/^#\/checkout$/, () => V.checkout(), 'site'],
-  [/^#\/add$/, () => V.add(), 'add'],
+  [/^#\/?$/, () => V.home(), 'home'],
+  [/^#\/sites$/, () => V.pickSite(), 'home'],
+  [/^#\/site\/([a-z0-9-]+)$/, m => V.site(m[1]), 'home'],
+  [/^#\/map$/, () => V.publicMap(), 'map'],
+  [/^#\/add(?:\?.*)?$/, () => V.add(), 'add'],
+  [/^#\/events$/, () => VE.eventsView(), 'events'],
   [/^#\/passport$/, () => V.passport(), 'passport'],
-  [/^#\/signin$/, () => V.signin(), 'research'],
-  [/^#\/research$/, () => V.research(), 'research'],
-  [/^#\/record\/([0-9a-f-]+)$/, m => V.record(m[1]), 'research'],
+  [/^#\/start(?:\?next=(.*))?$/, m => V.start(m[1] ? decodeURIComponent(m[1]) : '#/'), 'passport'],
+  [/^#\/checkin\/([a-z0-9-]+)$/, m => V.checkin(m[1]), 'home'],
+  [/^#\/checkout$/, () => V.checkout(), 'home'],
+  [/^#\/signin$/, () => VR.signin(), 'passport'],
+  [/^#\/research$/, () => VR.research(), 'passport'],
+  [/^#\/record\/([0-9a-f-]+)$/, m => VR.record(m[1]), 'passport'],
 ];
 
 async function chrome() {
-  const p = await D.profile().catch(() => null);
-  document.getElementById('nav-research').hidden = !(p && p.role !== 'member');
-  const trip = await D.openTrip().catch(() => null);
+  const [trip, sites] = await Promise.all([
+    D.openTrip().catch(() => null),
+    D.siteList().catch(() => []),
+  ]);
   const bar = document.getElementById('tripbar');
+  if (!bar) return;
   bar.hidden = !trip;
   if (trip) {
-    bar.replaceChildren(document.createTextNode('Trip open since ' + new Date(trip.checkin_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })));
-    const a = Object.assign(document.createElement('a'), { href: '#/checkout', textContent: 'Check out' });
-    bar.append(a);
+    const mins = Math.max(0, Math.round((Date.now() - new Date(trip.checkin_at).getTime()) / 60000));
+    const siteName = sites.find(s => s.id === trip.site_id)?.name_en
+      || sites.find(s => s.slug === state.siteSlug)?.name_en
+      || 'active site';
+    bar.replaceChildren(
+      document.createTextNode(`At ${siteName} · ${mins}m`),
+      Object.assign(document.createElement('a'), { href: '#/checkout', textContent: 'Check out' }));
   }
 }
 
 async function route() {
+  closeSheet();
   const hash = location.hash || '#/';
   for (const [re, fn, tab] of routes) {
     const m = hash.match(re);
     if (m) {
       document.querySelectorAll('.nav a').forEach(a => a.setAttribute('aria-current', a.dataset.tab === tab ? 'page' : 'false'));
-      try { await fn(m); } catch (e) { say(e.message); }
+      try {
+        await fn(m);
+      } catch (e) {
+        say(friendlyError(e));
+      }
       chrome();
       return;
     }
@@ -45,7 +61,10 @@ async function route() {
 
 window.addEventListener('hashchange', route);
 window.addEventListener('app:refresh', () => chrome());
-window.addEventListener('online', async () => { const n = await D.retryDrafts(); if (n) say(`${n} saved record${n > 1 ? 's' : ''} sent.`); });
+window.addEventListener('online', async () => {
+  const n = await D.retryDrafts().catch(() => 0);
+  if (n) say(`${n} saved record${n > 1 ? 's' : ''} sent.`);
+});
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 route();
 D.retryDrafts().then(n => { if (n) say(`${n} saved record${n > 1 ? 's' : ''} sent.`); }).catch(() => {});
