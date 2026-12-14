@@ -1,3 +1,32 @@
+# Dhafra Watch (platform branch, test build Dec 14, 2026)
+
+This branch is the one-stop platform test build for the Dec 15 tester session. The original single-page demo stays on `main`.
+
+**What works now:**
+- Sites are found by GPS, or you start a new spot where you stand.
+- Anonymous start with consent.
+- Camera-only photos, re-encoded so the location data is stripped.
+- Trip check-in and check-out with a rule-based result: pass, fail or needs a check.
+- Litter and wildlife records.
+- An impact passport.
+- A researcher map showing exact points alongside the public view, plus a Darwin Core CSV export.
+- An offline draft queue.
+
+**Backend:** Supabase (Postgres, PostGIS, row-level security). SQL is in `supabase/migrations/`. The access-rule test is in `supabase/tests/rls_smoke.sql`: 8/8 as expected on Dec 14, 2026.
+
+**Tests:** `node test.js`, `node points.test.js` and `node tests/export.test.mjs`.
+
+**Known gaps:**
+- AI photo suggestions are off.
+- The minimum trip time is 2 minutes for the test; it will be 120 minutes for real camps.
+- The two seeded site centres are approximate.
+- GPS spoofing can't be detected.
+- Reports earn 0 points until peer confirmation exists (P1).
+
+**AI tools used:** Claude (Anthropic) wrote most of this branch with the team, in Ship Mode.
+
+---
+
 # Dhafra Watch
 
 Tatweer Hackathon Edition 2, Track 1: Environment. Team: import Innovation.

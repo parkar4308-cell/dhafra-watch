@@ -1,0 +1,13 @@
+{
+  "name": "Dhafra Watch",
+  "short_name": "Dhafra Watch",
+  "description": "Log litter, wildlife and clean camping in Al Dhafra.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#EEF0EA",
+  "theme_color": "#EEF0EA",
+  "icons": [
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
