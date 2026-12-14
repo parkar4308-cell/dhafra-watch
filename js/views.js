@@ -427,11 +427,11 @@ export async function publicMap() {
     if (!m || !pinLayer) return;
     pinLayer.clearLayers();
     drawWaste();
+    inatLive.refresh();
     if (filter === 'waste') {
       if (!here) locate(false); else showNearestCard();
       return;
     }
-    inatLive.refresh();
     if (filter !== 'inat') {
       const items = filter === 'priority'
         ? ranked
@@ -589,6 +589,8 @@ export async function add() {
           },
         });
         aiSlot.replaceChildren(el('div', { textContent: `Looks like ${sug.label} (AI guess, may be wrong)` }), acceptBtn);
+      } else {
+        aiSlot.textContent = 'The AI could not tell what this is. Pick manually below.';
       }
     }
   };
@@ -815,11 +817,14 @@ export async function checkout() {
   const btn = el('button', { class: 'btn btn-primary', textContent: 'Take the after photo' });
   btn.onclick = async () => {
     if (leftLitter === null) return say('Answer whether the pitch is clear of litter first.');
+    // Location first, so nobody photographs a pitch they are not at.
+    let fix;
+    try { fix = await getFix({ timeoutMs: 8000 }); }
+    catch (_e) { return say('Turn on location to check out. Check-out works only at your pitch.'); }
     const photo = await takePhoto('Photograph the same view as your before photo');
     if (!photo) return;
     const undo = busy(btn, 'Checking rules…');
     try {
-      const fix = await getFix({ timeoutMs: 8000 });
       const done = await D.checkOut({ tripId: trip.id, fix, photo, leftLitter });
       const pts = await D.tripLedgerPoints(done.id).catch(() => 0);
       showResult(done, before, photo.url, pts);

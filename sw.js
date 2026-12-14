@@ -1,10 +1,10 @@
 // Offline shell + Leaflet + Google Fonts cache; Supabase API and Storage calls stay network-only.
-const CACHE = 'dhafra-v5';
+const CACHE = 'dhafra-v6';
 const SHELL = [
   './',
   'index.html',
   'css/app.css',
-  'css/app.css?v=4',
+  'css/app.css?v=5',
   'rank.js',
   'js/main.js',
   'js/views.js',
@@ -22,7 +22,7 @@ const SHELL = [
   'js/nearby.js', 'js/inat.js',
   'data/osm_waste_uae.json',
   'manifest.webmanifest',
-  'icons/icon.svg',
+  'icons/icon.svg', 'icons/icon-192.png',
 ];
 
 const EXTERNAL_ASSET_HOSTS = new Set([
@@ -59,6 +59,6 @@ self.addEventListener('fetch', e => {
         caches.open(CACHE).then(c => c.put(e.request, copy));
       }
       return res;
-    }).catch(() => caches.match(e.request).then(r => r || (isLocal ? caches.match('index.html') : undefined))),
+    }).catch(() => caches.match(e.request).then(r => r || (isLocal && e.request.mode === 'navigate' ? caches.match('index.html') : undefined))),
   );
 });

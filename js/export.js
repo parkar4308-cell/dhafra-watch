@@ -17,7 +17,7 @@ const LICENCE = 'CC BY 4.0';
 // A leading quote stops spreadsheets running a typed value as a formula.
 export function csvCell(v) {
   let s = v === null || v === undefined ? '' : String(v);
-  if (/^[=+\-@]/.test(s) && isNaN(Number(s))) s = "'" + s;
+  if ((/^[=+\-@]/.test(s) && isNaN(Number(s))) || /^[\t\r]/.test(s)) s = "'" + s;
   return '"' + s.replace(/"/g, '""') + '"';
 }
 

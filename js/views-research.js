@@ -172,7 +172,8 @@ export async function research() {
   }
 
   function renderPriorityTab() {
-    const ranked = rankOpenLitter(rows, inat);
+    // Researchers see exact points, so sensitive sightings count toward priority here (never on public maps).
+    const ranked = rankOpenLitter(rows, inat, { includeSensitive: true });
     panel.replaceChildren(
       el('div', { class: 'pad' },
         el('h2', { textContent: 'Clean here first (exact overlap)' }),
@@ -209,7 +210,7 @@ export async function research() {
     const newBtn = el('button', {
       class: 'btn btn-primary btn-sm',
       textContent: '+ Post observation request',
-      onclick: () => openRequestSheet(sites, () => { location.hash = '#/research'; }),
+      onclick: () => openRequestSheet(sites, () => window.dispatchEvent(new HashChangeEvent('hashchange'))),
     });
     panel.replaceChildren(
       el('div', { class: 'pad stack' },

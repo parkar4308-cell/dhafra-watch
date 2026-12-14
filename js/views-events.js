@@ -2,6 +2,9 @@
 import { el, say, render, busy, setTopbar, openSheet, statusPill, fmtWhen, friendlyError } from './ui.js';
 import { takePhoto } from './camera.js';
 import { getFix } from './geo.js';
+
+// datetime-local wants the phone's local time, not UTC (UAE is +4 h).
+const toLocalInput = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 import * as D from './data.js';
 import { ensureContributor, roleTopbarPill } from './views-shared.js';
 
@@ -130,7 +133,7 @@ function openHostSheet(sites, onCreated) {
       const flyerBtn = el('button', { class: 'btn btn-outline btn-sm', textContent: 'Snap event flyer' });
 
       const title = el('input', { type: 'text', maxLength: 120, placeholder: 'Mirfa Saturday Clean-up', required: true });
-      const starts = el('input', { type: 'datetime-local', value: new Date(Date.now() + 86400000 * 3).toISOString().slice(0, 16) });
+      const starts = el('input', { type: 'datetime-local', value: toLocalInput(new Date(Date.now() + 86400000 * 3)) });
       const siteSelect = el('select', {},
         el('option', { value: '', textContent: 'General Al Dhafra' }),
         ...sites.map(s => el('option', { value: s.id, textContent: s.name_en })));
@@ -144,7 +147,7 @@ function openHostSheet(sites, onCreated) {
         if (!ev) return say('AI extraction is offline right now — fill the fields below.');
         if (ev.is_environment_event === false) return say('That did not look like an environmental event.');
         if (ev.title) title.value = ev.title;
-        if (ev.starts_at) starts.value = new Date(ev.starts_at).toISOString().slice(0, 16);
+        if (ev.starts_at) starts.value = toLocalInput(new Date(ev.starts_at));
         if (ev.location_text) location.value = ev.location_text;
         if (ev.organiser_name) organiser.value = ev.organiser_name;
         if (ev.description) desc.value = ev.description;

@@ -90,7 +90,7 @@ export function recordLabel(r) {
 }
 
 // Joins open litter with non-sensitive wildlife sightings using rank.js
-export function rankOpenLitter(reports, inat = []) {
+export function rankOpenLitter(reports, inat = [], { includeSensitive = false } = {}) {
   if (typeof window.rankLitter !== 'function') return [];
   const openLitter = (reports || [])
     .filter(r => r.kind === 'litter' && r.status !== 'closed' && r.lat != null && r.lng != null)
@@ -99,7 +99,7 @@ export function rankOpenLitter(reports, inat = []) {
 
   const animals = [
     ...(reports || [])
-      .filter(r => r.kind === 'sighting' && !r.is_sensitive && r.lat != null && r.lng != null)
+      .filter(r => r.kind === 'sighting' && (includeSensitive || !r.is_sensitive) && r.lat != null && r.lng != null)
       .map(r => ({ lat: r.lat, lng: r.lng, name: recordLabel(r), hidden: false })),
     ...(inat || [])
       .filter(o => o.lat != null && o.lng != null)
@@ -277,11 +277,17 @@ export async function openConfirmCleanSheet(report, siteName, onDone) {
       cleanBtn.onclick = async () => {
         const p = await ensureContributor();
         if (!p) return;
+        let fix;
+        try { fix = await getFix({ timeoutMs: 8000, goodEnoughM: 30 }); }
+        catch (_e) { return say('Turn on location: clean-ups count only at the litter spot.'); }
+        if (report.lat != null && typeof window.distanceKm === 'function') {
+          const m = window.distanceKm(fix, report) * 1000;
+          if (m > 2000) return say(`You are ${(m / 1000).toFixed(1)} km away. Mark it cleaned when you are at the spot.`);
+        }
         const photo = await takePhoto('Photograph the spot after cleaning');
         if (!photo) return;
         const undo = busy(cleanBtn, 'Verifying clean-up…');
         try {
-          const fix = await getFix({ timeoutMs: 8000, goodEnoughM: 30 });
           const res = await D.closeLitterReport({ reportId: report.id, photo, fix });
           say(res.own_report
             ? 'Marked cleaned. Cleaning your own report earns 0 points.'
