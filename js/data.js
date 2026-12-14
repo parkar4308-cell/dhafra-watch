@@ -277,7 +277,8 @@ export async function createObservationRequest({ siteId, taxonGroup, title, inst
 
 export async function logResearchExport(count, filter = {}) {
   if (!supa) return;
-  await supa.rpc('log_research_export', { p_count: count, p_filter: filter }).catch(() => null);
+  // Supabase query builders are awaitable but have no .catch(); a failed log must not block the download.
+  try { await supa.rpc('log_research_export', { p_count: count, p_filter: filter }); } catch { /* logged server-side when it works */ }
 }
 
 // ---------- maps and research ----------
