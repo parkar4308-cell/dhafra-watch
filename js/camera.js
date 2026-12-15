@@ -36,20 +36,40 @@ export function takePhoto(prompt = 'Take a photo') {
     const video = el('video', { autoplay: true, playsInline: true, muted: true });
     video.setAttribute('playsinline', '');
     video.srcObject = stream;
-    const stop = () => { stream.getTracks().forEach(t => t.stop()); overlay.remove(); };
+    // Tester feedback (Dec 15, 2026): there was no obvious way back, and the phone's Back button left the site.
+    // Now: a big Close at the top, Cancel at the bottom, Escape, and the phone's Back all close the camera.
+    let done = false;
+    const finish = (result, fromHistory = false) => {
+      if (done) return;
+      done = true;
+      stream.getTracks().forEach(t => t.stop());
+      overlay.remove();
+      window.removeEventListener('popstate', onBack);
+      document.removeEventListener('keydown', onKey);
+      if (!fromHistory && history.state?.hima_camera) history.back();
+      resolve(result);
+    };
+    const onBack = () => finish(null, true);
+    const onKey = e => { if (e.key === 'Escape') finish(null); };
     const shutter = el('button', { class: 'shutter', 'aria-label': prompt });
     const close = el('button', { class: 'close', textContent: 'Cancel' });
-    const overlay = el('div', { class: 'camera', role: 'dialog', 'aria-label': prompt },
+    const topClose = el('button', { class: 'camera-x', 'aria-label': 'Close camera and go back', textContent: '× Close' });
+    const overlay = el('div', { class: 'camera', role: 'dialog', 'aria-modal': 'true', 'aria-label': prompt },
       video,
+      topClose,
+      el('div', { class: 'camera-tip', textContent: prompt }),
       el('div', { class: 'bar' }, close, shutter, el('span', { style: 'width:64px' })));
     document.body.append(overlay);
+    history.pushState({ ...(history.state || {}), hima_camera: true }, '');
+    window.addEventListener('popstate', onBack);
+    document.addEventListener('keydown', onKey);
     shutter.focus();
-    close.onclick = () => { stop(); resolve(null); };
+    close.onclick = () => finish(null);
+    topClose.onclick = () => finish(null);
     shutter.onclick = async () => {
       if (!video.videoWidth) return;
       const blob = await frameToBlob(video);
-      stop();
-      resolve({ blob, hash: await hashBlob(blob), url: URL.createObjectURL(blob), method: 'live_camera' });
+      finish({ blob, hash: await hashBlob(blob), url: URL.createObjectURL(blob), method: 'live_camera' });
     };
   });
 }
