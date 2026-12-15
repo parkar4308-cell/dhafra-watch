@@ -1,4 +1,6 @@
-# Dhafra Watch (Al Dhafra Sustainability Platform — `platform` branch)
+# Hima (حمى): leave your camp clean, protect what lives there
+
+*Hima is the traditional Arabian commons guarded by the people who use it. Formerly Dhafra Watch; the check-out step is called Clean Exit. Live: https://dhafra-watch.vercel.app*
 
 Tatweer Hackathon Edition 2, Track 1: Environment. Team: import Innovation.
 

@@ -49,7 +49,7 @@ export async function helpResearch() {
     el('p', { class: 'sub', textContent: 'UAE sightings on iNaturalist that no one has identified yet. Every agreed name turns a photo into research-grade data that scientists use through GBIF.' }),
     placeToggle,
     startBtn,
-    el('p', { class: 'sub', style: 'font-size:13px', textContent: 'Opens iNaturalist. You sign in there with your own free account; Dhafra Watch never sees it. Pick a group you know:' }),
+    el('p', { class: 'sub', style: 'font-size:13px', textContent: 'Opens iNaturalist. You sign in there with your own free account; Hima never sees it. Pick a group you know:' }),
     groupRow);
 
   const sections = SECTIONS.map(s => el('section', {},
@@ -71,7 +71,7 @@ export async function helpResearch() {
     hero,
     hotlines,
     ...sections,
-    el('p', { class: 'sub pad', style: 'font-size:12px', textContent: 'Counts: iNaturalist public API, refreshed hourly. Projects checked Dec 14, 2026. Dhafra Watch only links to these programmes and is not affiliated with them.' })));
+    el('p', { class: 'sub pad', style: 'font-size:12px', textContent: 'Counts: iNaturalist public API, refreshed hourly. Projects checked Dec 14, 2026. Hima only links to these programmes and is not affiliated with them.' })));
 
   loadCounts();
 }

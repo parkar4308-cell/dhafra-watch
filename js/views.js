@@ -46,7 +46,7 @@ function checkInHereButton(label = 'Check in where you are') {
 const fmtDist = m => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`);
 const directionsUrl = p => `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`;
 const notReady = () => {
-  setTopbar({ title: 'Dhafra Watch' });
+  setTopbar({ title: 'Hima' });
   render(el('div', { class: 'pad stack' },
     el('h1', { textContent: 'Almost ready' }),
     el('p', { class: 'sub', textContent: 'This copy of the app is not connected to its database yet.' })));
@@ -128,7 +128,7 @@ function helpBanner() {
 
 export async function home() {
   if (!configured()) return notReady();
-  setTopbar({ title: 'Dhafra Watch', right: roleTopbarPill(null) });
+  setTopbar({ title: 'Hima', right: roleTopbarPill(null) });
 
   const [profile, sites, pubAll, inat, trip, ledger] = await Promise.all([
     D.profile().catch(() => null),
@@ -139,7 +139,7 @@ export async function home() {
     D.myLedger().catch(() => []),
   ]);
 
-  setTopbar({ title: 'Dhafra Watch', right: roleTopbarPill(profile) });
+  setTopbar({ title: 'Hima', right: roleTopbarPill(profile) });
 
   let chosen = sites.find(s => s.slug === state.siteSlug) || sites[0] || { slug: 'mirfa-beach', name_en: 'Mirfa beach', kind: 'beach' };
   if (chosen.slug && chosen.slug !== state.siteSlug) setActiveSiteSlug(chosen.slug);
@@ -287,7 +287,7 @@ export async function site(slug) {
   const mapNode = el('div', { class: 'map', role: 'img', 'aria-label': 'Site public map' });
 
   const checkBtn = trip
-    ? el('a', { class: 'btn btn-primary', href: '#/checkout', textContent: 'Check out of your trip' })
+    ? el('a', { class: 'btn btn-primary', href: '#/checkout', textContent: 'Clean Exit: check out of your trip' })
     : el('a', { class: 'btn btn-primary', href: '#/checkin/' + slug, textContent: `Check in at ${sum.site.name_en}` });
 
   const ranked = rankOpenLitter(siteReports, inat);
@@ -838,7 +838,7 @@ export async function checkin(slug) {
     const undo = busy(btn, 'Checking in…');
     try {
       await D.checkIn({ siteId: sum.site.id, groupSize: size, fix, photo });
-      say('Checked in. Check out with an after photo when you leave.');
+      say('Checked in. Do your Clean Exit with an after photo when you leave.');
       window.dispatchEvent(new Event('app:refresh'));
       go('#/');
     } catch (e) {
@@ -858,7 +858,7 @@ export async function checkin(slug) {
 
 export async function checkout() {
   if (!configured()) return notReady();
-  setTopbar({ title: 'Check out', back: '#/' });
+  setTopbar({ title: 'Clean Exit', back: '#/' });
   const trip = await D.openTrip().catch(() => null);
   if (!trip) {
     return render(el('div', { class: 'empty' }, 'You have no open trip. ', el('a', { href: '#/', textContent: 'Pick a site to check in' })));
@@ -920,7 +920,7 @@ function showResult(trip, beforeUrl, afterUrl, ledgerPts) {
   const mins = Math.max(0, Math.round((new Date(trip.checkout_at) - new Date(trip.checkin_at)) / 60000));
   const ptsLine = ledgerPts > 0
     ? `+${ledgerPts} points added to your passport`
-    : '0 points awarded for this check-out';
+    : '0 points awarded for this Clean Exit';
 
   render(el('div', {},
     el('div', { class: 'photo' },

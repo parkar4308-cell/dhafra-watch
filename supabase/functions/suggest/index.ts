@@ -1,4 +1,4 @@
-// Gemini Vision suggestion Edge Function for Dhafra Watch.
+// Gemini Vision suggestion Edge Function for Hima (formerly Dhafra Watch).
 // Suggests litter_type or wildlife taxon/species + person_visible privacy check.
 // Writes to public.ai_suggestions with the service role so client triggers verify AI provenance.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.4';

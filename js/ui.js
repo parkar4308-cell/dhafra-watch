@@ -27,7 +27,7 @@ export function render(...nodes) {
   window.scrollTo(0, 0);
 }
 
-export function setTopbar({ title = 'Dhafra Watch', back = null, right = null } = {}) {
+export function setTopbar({ title = 'Hima', back = null, right = null } = {}) {
   const bar = document.getElementById('topbar');
   if (!bar) return;
   const backBtn = back

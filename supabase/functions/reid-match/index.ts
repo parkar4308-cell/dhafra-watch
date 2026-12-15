@@ -1,4 +1,4 @@
-// Individual Animal Re-ID Edge Function for Dhafra Watch.
+// Individual Animal Re-ID Edge Function for Hima (formerly Dhafra Watch).
 // Calls the researcher's Hugging Face Space (BVRA/MegaDescriptor-L-384) to embed a wildlife sighting photo,
 // caches the 1536-dim vector in public.report_embeddings (pgvector), and runs match_individual_animal().
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.4';

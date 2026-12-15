@@ -3,7 +3,7 @@
 const LABELS = {
   report_litter: 'Litter reported',
   report_sighting: 'Wildlife seen',
-  trip_checkout: 'No-trace check-out',
+  trip_checkout: 'Clean Exit',
   report_confirmed: 'Report confirmed',
   cleanup: 'Spot cleaned',
   event: 'Event check-in',
@@ -54,7 +54,7 @@ export function computeStreakWeeks(rows, now = new Date()) {
 
 export function computeBadges(counts, streakWeeks) {
   const defs = [
-    { id: 'first_exit', name: 'First Clean Exit', rule: 'Pass 1 no-trace check-out', earned: counts.cleanExits >= 1 },
+    { id: 'first_exit', name: 'First Clean Exit', rule: 'Pass 1 Clean Exit', earned: counts.cleanExits >= 1 },
     { id: 'spotter', name: 'Spotter', rule: 'Log 1 litter or wildlife record', earned: (counts.litter + counts.sightings) >= 1 },
     { id: 'first_helper', name: 'First Helper', rule: 'Have 1 report confirmed by someone else', earned: counts.confirmed >= 1 },
     { id: 'clean_crew', name: 'Clean Crew', rule: 'Clean up 1 reported litter spot', earned: counts.cleanups >= 1 },

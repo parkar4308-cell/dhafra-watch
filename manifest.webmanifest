@@ -1,7 +1,7 @@
 {
-  "name": "Dhafra Watch",
-  "short_name": "Dhafra Watch",
-  "description": "Log litter, wildlife and clean camping in Al Dhafra.",
+  "name": "Hima",
+  "short_name": "Hima",
+  "description": "Leave your camp clean, protect what lives there. Al Dhafra edition.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

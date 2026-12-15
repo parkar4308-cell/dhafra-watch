@@ -1,4 +1,4 @@
-// Event Scout Edge Function for Dhafra Watch.
+// Event Scout Edge Function for Hima (formerly Dhafra Watch).
 // Mode 1 ("scan"): Fetches configured public Luma .ics / RSS feeds, batches candidates into 1 Gemini Flash-Lite
 //                  call to filter for UAE/Al Dhafra environmental events, deduplicates by source_url, inserts as 'unverified'.
 // Mode 2 ("extract"): Extracts structured event fields from a pasted public URL or a WhatsApp/Instagram flyer screenshot

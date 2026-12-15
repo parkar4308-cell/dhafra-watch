@@ -38,7 +38,7 @@ async function chrome() {
       || 'active site';
     bar.replaceChildren(
       document.createTextNode(`At ${siteName} · ${mins}m`),
-      Object.assign(document.createElement('a'), { href: '#/checkout', textContent: 'Check out' }));
+      Object.assign(document.createElement('a'), { href: '#/checkout', textContent: 'Clean Exit' }));
   }
 }
 
