@@ -12,7 +12,7 @@ import {
   ensureContributor, openSitePickerSheet, openConfirmCleanSheet, openExportSheet, attachInatOverlay,
 } from './views-shared.js';
 import { fetchNearbyWaste, nearestByKind, WASTE_KINDS } from './nearby.js';
-import { PLACE_KINDS, filterPlaces, orderPlaces, directionsUrl as placeDirections, mapHash, placeFacts, terrainSvg, loadPlaces, distanceKm as placeKm, isLocked, GEM_UNLOCK_POINTS } from './places.js';
+import { PLACE_KINDS, filterPlaces, orderPlaces, directionsUrl as placeDirections, mapHash, placeFacts, terrainSvg, loadPlaces, distanceKm as placeKm, isLocked, GEM_UNLOCK_POINTS, KIND_LABEL } from './places.js';
 
 const go = hash => { location.hash = hash; };
 
@@ -73,6 +73,19 @@ async function silentGpsUpgrade(onUpgrade) {
 // ---------- 1. Home: Site-first dashboard (renders without GPS or sign-in) ----------
 
 // ---------- Places to go: swipeable camping and hiking row (Home) ----------
+// Card art: an openly licensed photo when we have one, else the terrain line drawing.
+function placeArt(p, locked) {
+  const art = el('div', { class: 'place-art' + (locked ? ' place-art-locked' : '') });
+  if (p.photo && p.photo.url) {
+    const img = el('img', { src: p.photo.url, alt: locked ? '' : p.name, loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
+    img.onerror = () => { art.innerHTML = terrainSvg(p.terrain); };
+    art.append(img);
+  } else {
+    art.innerHTML = terrainSvg(p.terrain);
+  }
+  return art;
+}
+
 function placesSection(points = 0) {
   const chips = el('div', { class: 'chips chips-scroll', role: 'group', 'aria-label': 'Place type' });
   const row = el('ul', { class: 'place-row', 'aria-label': 'Places to go' });
@@ -83,8 +96,7 @@ function placesSection(points = 0) {
     const shown = orderPlaces(filterPlaces(places, { kind }), here);
     row.replaceChildren(...shown.map(p => {
       if (isLocked(p, points)) {
-        const art = el('div', { class: 'place-art place-art-locked' });
-        art.innerHTML = terrainSvg(p.terrain);
+        const art = placeArt(p, true);
         return el('li', { class: 'place-card place-locked' },
           art,
           el('div', { class: 'place-body' },
@@ -96,13 +108,12 @@ function placesSection(points = 0) {
               el('a', { class: 'btn btn-outline btn-sm', href: '#/add', textContent: 'Earn points' }))));
       }
       const dir = placeDirections(p);
-      const art = el('div', { class: 'place-art' });
-      art.innerHTML = terrainSvg(p.terrain);
+      const art = placeArt(p, false);
       return el('li', { class: 'place-card' },
         art,
         el('div', { class: 'place-body' },
           el('div', { class: 'place-tags' },
-            el('span', { class: 'place-kind', textContent: p.kind === 'trail' ? 'Hiking' : 'Camping' }),
+            el('span', { class: 'place-kind', textContent: KIND_LABEL[p.kind] || 'Place' }),
             p.gem ? el('span', { class: 'place-gem', textContent: 'Hidden gem, unlocked' }) : null,
             p.status === 'check' ? el('span', { class: 'place-check', textContent: 'Check rules first' }) : null),
           el('h3', { textContent: p.name }),
@@ -114,7 +125,8 @@ function placesSection(points = 0) {
             dir
               ? el('a', { class: 'btn btn-quiet btn-sm', href: dir, target: '_blank', rel: 'noopener noreferrer', textContent: 'Directions' })
               : el('span', { class: 'place-approx', textContent: 'Approximate location' })),
-          el('a', { class: 'place-src', href: p.source, target: '_blank', rel: 'noopener noreferrer', textContent: 'Source' })));
+          el('a', { class: 'place-src', href: p.source, target: '_blank', rel: 'noopener noreferrer', textContent: 'Source' }),
+          p.photo ? el('a', { class: 'place-credit', href: p.photo.page, target: '_blank', rel: 'noopener noreferrer', textContent: `Photo: ${p.photo.author}, ${p.photo.license}, Wikimedia Commons` }) : null));
     }));
     row.scrollLeft = 0;
   };
@@ -128,7 +140,7 @@ function placesSection(points = 0) {
   });
   return el('section', {},
     el('div', { class: 'section-hd' }, el('h2', { textContent: 'Places to go' })),
-    el('p', { class: 'sub', style: 'padding:0 16px', textContent: `Camping spots and official trails. Hidden gems unlock at ${GEM_UNLOCK_POINTS} points from Clean Exits and reports. Closed, banned and dangerous places are left out.` }),
+    el('p', { class: 'sub', style: 'padding:0 16px', textContent: `Camping spots, trails and nature spots across the UAE. Hidden gems unlock at ${GEM_UNLOCK_POINTS} points from Clean Exits and reports. Closed, banned and dangerous places are left out.` }),
     chips,
     row);
 }

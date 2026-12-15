@@ -1,7 +1,8 @@
 // "Places to go": UAE camping spots and hiking trails (data/places.json, built by scripts/build_places.py).
 // Prohibited, closed and dangerous places are never in the file. Approximate points get no Directions link.
 
-export const PLACE_KINDS = [['all', 'All'], ['camp', 'Camping'], ['trail', 'Hiking']];
+export const PLACE_KINDS = [['all', 'All'], ['camp', 'Camping'], ['trail', 'Hiking'], ['spot', 'Nature spots']];
+export const KIND_LABEL = { camp: 'Camping', trail: 'Hiking', spot: 'Nature spot' };
 
 // Hidden gems: quieter spots that unlock once you earn points from Clean Exits, reports and events.
 export const GEM_UNLOCK_POINTS = 30;

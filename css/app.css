@@ -508,7 +508,7 @@ label.field textarea { min-height: 84px; resize: vertical; }
 .place-row { list-style: none; margin: 0; padding: 4px 16px 16px; display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding: 16px; scrollbar-width: none; }
 .place-row::-webkit-scrollbar { display: none; }
 .place-card { flex: 0 0 78%; max-width: 300px; scroll-snap-align: start; background: var(--surface); border: 1px solid var(--rule); border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; }
-.place-art { height: 92px; border-bottom: 1px solid var(--rule); }
+.place-art { height: 140px; overflow: hidden; border-bottom: 1px solid var(--rule); }
 .place-art svg { width: 100%; height: 100%; display: block; }
 .place-body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
 .place-body h3 { margin: 0; font-family: var(--display); font-stretch: 87%; font-size: 19px; line-height: 1.15; }
@@ -567,3 +567,6 @@ label.field textarea { min-height: 84px; resize: vertical; }
 .place-gem { font-size: 12px; font-weight: 600; color: #7A4E0B; background: #F6E7C8; border-radius: 999px; padding: 2px 8px; }
 .place-locked .place-art-locked svg { filter: blur(6px) grayscale(.4); }
 .place-locked h3 { color: var(--ink); }
+.place-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.place-locked .place-art-locked img { filter: blur(8px) grayscale(.4); transform: scale(1.1); }
+.place-credit { display: block; font-size: 11px; color: var(--muted, #5C665F); margin-top: 4px; overflow-wrap: anywhere; }
