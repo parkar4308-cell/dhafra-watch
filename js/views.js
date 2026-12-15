@@ -946,6 +946,42 @@ function showResult(trip, beforeUrl, afterUrl, ledgerPts) {
 }
 
 // ---------- 7. Impact Passport (#/passport) ----------
+
+// ---------- Weekly leaderboard (tester feedback, Dec 15, 2026) ----------
+// Nicknames only. Points need presence and daily caps, so the board cannot be farmed from home.
+function leaderboardSection(profile) {
+  const list = el('ol', { class: 'leader-list' }, el('li', { class: 'sub', textContent: 'Loading this week…' }));
+  const optIn = el('input', { type: 'checkbox', checked: !profile?.leaderboard_opt_out });
+  const draw = rows => {
+    if (!rows.length) {
+      list.replaceChildren(el('li', { class: 'empty', textContent: 'No points yet this week. Log litter or wildlife, or do a Clean Exit, to take the top spot.' }));
+      return;
+    }
+    list.replaceChildren(...rows.map(r => el('li', { class: 'leader-row' + (r.is_me ? ' me' : '') },
+      el('span', { class: 'leader-rank', textContent: `${r.rank}` }),
+      el('span', { class: 'leader-name', textContent: r.display_name + (r.is_me ? ' (you)' : '') }),
+      el('span', { class: 'leader-acts sub', textContent: `${r.actions} action${r.actions === 1 ? '' : 's'}` }),
+      el('strong', { class: 'leader-pts', textContent: `${r.points} pts` }))));
+  };
+  const load = () => D.leaderboardWeek().then(draw).catch(() => draw([]));
+  optIn.onchange = async () => {
+    try {
+      await D.setLeaderboardOptOut(!optIn.checked);
+      say(optIn.checked ? 'You are on the leaderboard.' : 'You are hidden from the leaderboard.');
+      load();
+    } catch (e) {
+      optIn.checked = !optIn.checked;
+      say(friendlyError(e));
+    }
+  };
+  load();
+  return el('section', {},
+    el('div', { class: 'section-hd' }, el('h2', { textContent: 'This week\'s top 10' })),
+    el('p', { class: 'sub', style: 'padding:0 16px 6px', textContent: 'Resets every Monday. Only nicknames are shown, never where you were.' }),
+    list,
+    profile ? el('label', { class: 'check', style: 'padding:6px 16px 12px' }, optIn, el('span', { textContent: 'Show my nickname on the leaderboard' })) : null);
+}
+
 export async function passport() {
   if (!configured()) return notReady();
   const p = await D.profile().catch(() => null);
@@ -1008,6 +1044,7 @@ export async function passport() {
     el('div', { class: 'stats-note', style: 'display:flex;justify-content:space-between;gap:8px' },
       el('strong', { textContent: 'Next goal' }),
       el('span', { textContent: s.nextGoal })),
+    leaderboardSection(p),
     el('div', { class: 'section-hd' }, el('h2', { textContent: `Badges (${earnedCount} of 6)` })),
     el('div', { class: 'badge-grid' }, s.badges.map(b => el('div', { class: `badge-cell ${b.earned ? 'earned' : 'locked'}` },
       el('div', { class: 'badge-head' },

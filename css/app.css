@@ -539,3 +539,12 @@ label.field textarea { min-height: 84px; resize: vertical; }
 .help-hotline { margin: 12px 16px; padding: 14px 16px; border-radius: 12px; background: var(--dune-soft); }
 .help-hotline h2 { margin: 0; font-size: 17px; color: var(--dune-ink); }
 .help-hotline .btn { width: 100%; justify-content: flex-start; text-align: left; font-size: 14px; }
+
+/* Weekly leaderboard */
+.leader-list { list-style: none; margin: 0; padding: 0 16px; }
+.leader-row { display: grid; grid-template-columns: 28px 1fr auto auto; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--rule); }
+.leader-row.me { background: var(--mangrove-soft); margin: 0 -16px; padding: 10px 16px; }
+.leader-rank { font-family: var(--display); font-weight: 700; font-size: 18px; color: var(--sea); text-align: center; }
+.leader-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.leader-acts { font-size: 12px; }
+.leader-pts { color: var(--dune-ink); }

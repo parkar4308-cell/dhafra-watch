@@ -37,7 +37,7 @@ export async function profile() {
   const s = await session();
   if (!s) return null;
   try {
-    const rows = check(await supa.from('profiles').select('id, display_name, role, consent_at').eq('id', s.user.id).limit(1));
+    const rows = check(await supa.from('profiles').select('id, display_name, role, consent_at, leaderboard_opt_out').eq('id', s.user.id).limit(1));
     const p = rows[0] ? { ...rows[0], anonymous: !!s.user.is_anonymous } : null;
     try { if (p) localStorage.setItem(PROFILE_KEY, JSON.stringify(p)); } catch { /* storage full */ }
     return p;
@@ -240,6 +240,21 @@ export async function reviewReport({ reportId, verdict, expertChoice = null, org
 }
 
 // ---------- passport ----------
+// Weekly top 10 by points (nicknames only). Works signed out too.
+export async function leaderboardWeek() {
+  if (!supa) return [];
+  const { data, error } = await supa.rpc('leaderboard_week');
+  if (error) return [];
+  return data || [];
+}
+
+export async function setLeaderboardOptOut(optOut) {
+  need();
+  const uid = (await session()).user.id;
+  check(await supa.from('profiles').update({ leaderboard_opt_out: !!optOut }).eq('id', uid));
+  try { localStorage.removeItem('dhafra:profile'); } catch { /* ignore */ }
+}
+
 export async function myLedger() {
   if (!supa || !(await session())) return [];
   return check(await supa.from('points_ledger').select('action, delta, note, source_table, source_id, created_at').order('created_at', { ascending: false }).limit(200));
