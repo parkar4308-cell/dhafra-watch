@@ -1,10 +1,10 @@
 # Hima (حمى): leave your camp clean, protect what lives there
 
-*Hima is the traditional Arabian commons guarded by the people who use it. Formerly Dhafra Watch; the check-out step is called Clean Exit. Live: https://dhafra-watch.vercel.app*
+*Hima is the traditional Arabian commons guarded by the people who use it. Formerly Dhafra Watch; the check-out step is called Clean Exit. Live: https://hima-dhafra.vercel.app*
 
 Tatweer Hackathon Edition 2, Track 1: Environment. Team: import Innovation.
 
-Live test build: https://parkar4308-cell.github.io/dhafra-watch/
+Live: https://hima-dhafra.vercel.app (backup: https://parkar4308-cell.github.io/hima/)
 
 **One site record, one impact passport.** Visitors, campers, clean-up volunteers, event organisers, and field researchers contribute to the same Al Dhafra site record while keeping sensitive wildlife coordinates protected behind Supabase Row Level Security.
 
