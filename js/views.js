@@ -963,7 +963,7 @@ function leaderboardSection(profile) {
       el('span', { class: 'leader-acts sub', textContent: `${r.actions} action${r.actions === 1 ? '' : 's'}` }),
       el('strong', { class: 'leader-pts', textContent: `${r.points} pts` }))));
   };
-  const load = () => D.leaderboardWeek().then(draw).catch(() => draw([]));
+  const load = () => Promise.resolve().then(() => D.leaderboardWeek()).then(draw).catch(() => draw([]));
   optIn.onchange = async () => {
     try {
       await D.setLeaderboardOptOut(!optIn.checked);
@@ -993,7 +993,8 @@ export async function passport() {
       el('p', { class: 'sub', textContent: 'Every litter report, wildlife sighting, clean exit and event check-in writes to one verifiable ledger.' }),
       el('div', { class: 'actions', style: 'padding-left:0;padding-right:0' },
         el('a', { class: 'btn btn-primary', href: '#/start?next=%23%2Fpassport', textContent: 'Start my passport' }),
-        el('a', { class: 'btn btn-outline', href: '#/signin', textContent: 'Researcher sign-in' }))));
+        el('a', { class: 'btn btn-outline', href: '#/signin', textContent: 'Researcher sign-in' })),
+      leaderboardSection(null)));
   }
 
   const isRes = p.role !== 'member' && !p.anonymous;
