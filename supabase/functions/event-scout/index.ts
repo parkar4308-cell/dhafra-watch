@@ -74,9 +74,10 @@ async function geminiJson(prompt: string, schema: unknown, imageB64?: string) {
   if (!apiKey) return null;
   const models = [...new Set([
     Deno.env.get('GEMINI_MODEL'),
-    'gemini-2.5-flash',          // stable first; preview models can be withdrawn
-    'gemini-2.5-flash-lite',
+    // Dec 15, 2026: Google withdrew 2.5 models for new users (404, "use gemini-3.5-flash-lite").
+    'gemini-3.5-flash-lite',
     'gemini-3-flash-preview',
+    'gemini-2.5-flash-lite',
   ].filter(Boolean))] as string[];
   const parts: unknown[] = [{ text: prompt }];
   if (imageB64) {

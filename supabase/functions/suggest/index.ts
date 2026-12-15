@@ -51,7 +51,7 @@ async function callGemini(model: string, apiKey: string, imageB64: string, kindH
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(8000),
       body: JSON.stringify({
         contents: [{
           parts: [
@@ -174,9 +174,10 @@ Deno.serve(async (req) => {
     const models = [...new Set([
       Deno.env.get('GEMINI_MODEL'),
       Deno.env.get('GEMINI_FALLBACK_MODEL'),
-      'gemini-2.5-flash',          // stable first; preview models can be withdrawn
-      'gemini-2.5-flash-lite',
+      // Dec 15, 2026: Google withdrew 2.5 models for new users (404, "use gemini-3.5-flash-lite").
+      'gemini-3.5-flash-lite',
       'gemini-3-flash-preview',
+      'gemini-2.5-flash-lite',
     ].filter(Boolean))] as string[];
     const orKey = Deno.env.get('OPENROUTER_API_KEY');
     const orModel = Deno.env.get('OPENROUTER_MODEL') || 'qwen/qwen2.5-vl-7b-instruct:free';
