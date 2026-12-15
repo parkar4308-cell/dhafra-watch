@@ -147,7 +147,7 @@ export function ensureContributor(onReady) {
           }
         };
         return el('div', { class: 'pad-y stack' },
-          el('p', { class: 'sub', textContent: 'No email needed. Your name shows on your passport only. EXIF GPS metadata is stripped from photos.' }),
+          el('p', { class: 'sub', textContent: 'No email needed. Your name shows on your passport only. Photos carry no hidden location data.' }),
           el('label', { class: 'field' }, 'Nickname', nameInput),
           el('label', { class: 'check' }, consent,
             el('span', { textContent: 'I am 18+. I will photograph the ground, litter and wildlife, not people. Records are shared as CC BY 4.0 open data with sensitive species blurred.' })),

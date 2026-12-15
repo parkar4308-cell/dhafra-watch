@@ -175,12 +175,6 @@ export async function home() {
       pinSvg, el('span', { textContent: `${distText}${activeSite.name_en}` }), el('span', { class: 'hero-site-change', textContent: 'Change' })));
 
   // 3-up live counts + shared monthly site total
-  const stats = el('div', { class: 'stats' },
-    el('div', {}, el('div', { class: 'num c-litter', textContent: sum?.open_litter ?? siteReports.filter(r => r.kind === 'litter' && r.status !== 'closed').length }), el('div', { class: 'lab', textContent: 'open litter' })),
-    el('div', {}, el('div', { class: 'num c-wild', textContent: sum?.sightings_30d ?? siteReports.filter(r => r.kind === 'sighting').length }), el('div', { class: 'lab', textContent: 'sightings 30d' })),
-    el('div', {}, el('div', { class: 'num', textContent: cleanExits }), el('div', { class: 'lab', textContent: 'clean exits' })));
-  const sharedTotal = el('div', { class: 'stats-note', textContent: `${activeSite.name_en}: ${cleanExits} clean exit${cleanExits === 1 ? '' : 's'} this month` });
-
   // Clean here first (rank.js)
   const siteRanked = rankOpenLitter(siteReports, inat);
   const areaRanked = siteRanked.length ? siteRanked : rankOpenLitter(pubAll, inat);
@@ -218,32 +212,6 @@ export async function home() {
       el('div', { class: 'sub', textContent: requests[0].instructions || 'Tap to log a sighting here.' }))
     : null;
 
-  // Unified Site record feed
-  const feedRows = await Promise.all(siteReports.slice(0, 5).map(async r => {
-    const thumbUrl = !r.is_sensitive && r.photo_path ? await D.photoUrl(r.photo_path).catch(() => null) : null;
-    const thumbEl = thumbUrl
-      ? el('img', { class: 'thumb', src: thumbUrl, alt: '' })
-      : el('div', { class: 'thumb', textContent: r.kind === 'litter' ? 'L' : 'A' });
-    return el('li', {},
-      el('button', {
-        class: 'feed-row',
-        onclick: () => openConfirmCleanSheet(r, activeSite.name_en, () => home()),
-      },
-      thumbEl,
-      el('div', { class: 'feed-main' },
-        el('div', { class: 'feed-title' }, typeBadge(r.kind), el('span', { class: 'feed-title-text', textContent: recordLabel(r) })),
-        el('div', { class: 'feed-sub', textContent: `${r.is_sensitive ? 'Area only · ' : ''}${relTime(r.observed_at)}` })),
-      el('div', { class: 'feed-end' }, statusPill(r.status))));
-  }));
-
-  const siteFeedSection = el('section', {},
-    el('div', { class: 'section-hd' },
-      el('h2', { textContent: 'Site record' }),
-      el('a', { href: '#/site/' + activeSite.slug, textContent: 'Site page >' })),
-    feedRows.length
-      ? el('ul', { class: 'list' }, feedRows)
-      : el('p', { class: 'empty', textContent: 'No reports here yet. Tap + Add to log the first litter item or sighting.' }));
-
   // Passport strip
   const pass = summarise(ledger);
   const passportStrip = el('a', { class: 'passport-strip', href: '#/passport' },
@@ -257,7 +225,7 @@ export async function home() {
       })),
     el('span', { style: 'color:var(--sea);font-weight:500', textContent: '>' }));
 
-  render(el('div', {}, siteStrip, reqBanner, areaRanked.length ? cleanHereSection : null, el('a', { class: 'site-link', href: '#/site/' + activeSite.slug, textContent: `See everything logged at ${activeSite.name_en} (${cleanExits} Clean Exit${cleanExits === 1 ? '' : 's'} this month) >` }), placesSection(), helpBanner(), passportStrip));
+  render(el('div', {}, siteStrip, reqBanner, areaRanked.length ? cleanHereSection : null, el('a', { class: 'site-link', href: '#/site/' + activeSite.slug, textContent: cleanExits ? `${cleanExits} Clean Exit${cleanExits === 1 ? '' : 's'} at ${activeSite.name_en} this month. See everything logged >` : `Be the first Clean Exit at ${activeSite.name_en} this month. See what is logged >` }), placesSection(), helpBanner(), passportStrip));
 
   silentGpsUpgrade(near => {
     if (near && location.hash === '#/') home();
@@ -915,13 +883,18 @@ export async function checkout() {
     el('div', { class: 'actions' }, btn)));
 }
 
-const RESULT_TEXT = { pass: 'Left clean (self-reported)', needs_check: 'Needs a check', fail: 'Litter left' };
+const RESULT_TEXT = { pass: 'Left clean (self-reported)', needs_check: 'Clean Exit recorded', fail: 'Litter left' };
 function showResult(trip, beforeUrl, afterUrl, ledgerPts) {
   setTopbar({ title: 'Trip result', back: '#/' });
   const mins = Math.max(0, Math.round((new Date(trip.checkout_at) - new Date(trip.checkin_at)) / 60000));
+  const short = (trip.result_reasons || []).some(r => /shorter than/i.test(r));
   const ptsLine = ledgerPts > 0
     ? `+${ledgerPts} points added to your passport`
-    : '0 points awarded for this Clean Exit';
+    : short
+      ? 'Saved. No points this time: stay at least 2 minutes between your before and after photos to earn points.'
+      : trip.result === 'needs_check'
+        ? 'Saved. Points are added once a person checks the photos.'
+        : 'Saved. No points for this Clean Exit.';
 
   render(el('div', {},
     el('div', { class: 'photo' },
