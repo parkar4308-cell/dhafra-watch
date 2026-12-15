@@ -1,10 +1,10 @@
 // Offline shell + Leaflet + Google Fonts cache; Supabase API and Storage calls stay network-only.
-const CACHE = 'dhafra-v13';
+const CACHE = 'dhafra-v14';
 const SHELL = [
   './',
   'index.html',
   'css/app.css',
-  'css/app.css?v=9',
+  'css/app.css?v=10',
   'rank.js',
   'js/main.js',
   'js/views.js',

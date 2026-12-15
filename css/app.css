@@ -559,3 +559,6 @@ label.field textarea { min-height: 84px; resize: vertical; }
 .hero-site svg { width: 16px; height: 16px; fill: none; stroke: var(--sea); stroke-width: 2; }
 .hero-site-change { color: var(--sea); text-decoration: underline; text-underline-offset: 3px; }
 .site-link { display: block; padding: 12px 16px; color: var(--sea); font-size: 14px; text-decoration: none; border-bottom: 1px solid var(--rule); }
+
+/* Location help sheet */
+.steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; line-height: 1.4; }

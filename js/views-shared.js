@@ -1,7 +1,7 @@
 // Shared view helpers, bottom sheets (Site Picker, Quick Start, Confirm/Clean, Export), and map helpers.
 import { el, say, busy, openSheet, closeSheet, typeBadge, statusPill, relTime, friendlyError } from './ui.js';
 import { takePhoto } from './camera.js';
-import { getFix } from './geo.js';
+import { getFix, unblockSteps, isIOS, locationError } from './geo.js';
 import * as D from './data.js';
 import { buildCsv, buildPublicCsv } from './export.js';
 import { DATASET_NAME } from './config.js';
@@ -109,6 +109,55 @@ export function rankOpenLitter(reports, inat = [], { includeSensitive = false } 
   return window.rankLitter(openLitter, animals);
 }
 
+
+// iPhones ask once and remember the answer: explain first, so people tap Allow (tester on iPhone, Dec 15, 2026).
+const PRIMED_KEY = 'hima:location-primed';
+export async function primeLocation() {
+  try { if (localStorage.getItem(PRIMED_KEY)) return true; } catch { /* private mode */ }
+  let perm = 'prompt';
+  try { perm = (await navigator.permissions?.query({ name: 'geolocation' }))?.state || 'prompt'; } catch { /* Safari before 16 */ }
+  if (perm === 'granted') { try { localStorage.setItem(PRIMED_KEY, '1'); } catch { /* ignore */ } return true; }
+  if (perm === 'denied') return true;   // getFix fails fast and explainLocation shows the unblock steps
+  return new Promise(resolve => {
+    let answered = false;
+    openSheet({
+      title: 'Hima needs your location',
+      onClose: () => { if (!answered) resolve(false); },
+      body: close => el('div', { class: 'pad-y stack' },
+        el('p', { textContent: 'Records and Clean Exits only count where you are standing, so Hima checks your location when you save, check in or check out.' }),
+        el('p', { style: 'font-weight:600', textContent: isIOS() ? 'Next, your iPhone will ask. Tap "Allow While Using App".' : 'Next, your browser will ask. Tap "Allow".' }),
+        el('p', { class: 'sub', textContent: 'The public only sees a blurred area, never your exact spot.' }),
+        el('button', { class: 'btn btn-primary', textContent: 'Continue', onclick: () => {
+          answered = true;
+          try { localStorage.setItem(PRIMED_KEY, '1'); } catch { /* ignore */ }
+          close();
+          resolve(true);
+        } })),
+    });
+  });
+}
+
+// getFix for actions a person started: explain first on the very first ask.
+export async function getFixPrimed(opts) {
+  if (!(await primeLocation())) throw Object.assign(locationError(0, 'Location not shared.'), { cancelled: true });
+  return getFix(opts);
+}
+
+// One place to explain a failed location check (tester on iPhone, Dec 15, 2026).
+export function explainLocation(e, why = '') {
+  if (!e?.isLocation) return say(friendlyError(e));
+  if (e.cancelled) return;
+  if (e.code !== 1) return say(`${e.message}${why ? ' ' + why : ''}`);
+  openSheet({
+    title: 'Allow location for Hima',
+    body: close => el('div', { class: 'pad-y stack' },
+      el('p', { textContent: `${why ? why + ' ' : ''}Your ${isIOS() ? 'iPhone' : 'browser'} is blocking location for this site, so it cannot ask you again from here.` }),
+      el('ol', { class: 'steps' }, unblockSteps().map(t => el('li', { textContent: t }))),
+      el('p', { class: 'sub', textContent: 'Hima only uses your location when you save, check in or check out. Records show a blurred area to the public.' }),
+      el('button', { class: 'btn btn-primary', textContent: 'I changed it, reload', onclick: () => { close(); location.reload(); } })),
+  });
+}
+
 // Value-first Quick Start sheet: runs only at the moment of the first save/check-in.
 export function ensureContributor(onReady) {
   return new Promise(async resolve => {
@@ -213,7 +262,7 @@ export async function openSitePickerSheet(onSelect) {
       locateBtn.onclick = async () => {
         const undo = busy(locateBtn, 'Checking GPS…');
         try {
-          state.lastFix = await getFix({ timeoutMs: 7000, goodEnoughM: 30 });
+          state.lastFix = await getFixPrimed({ timeoutMs: 7000, goodEnoughM: 30 });
           const near = await D.nearestSite(state.lastFix).catch(() => null);
           drawList();
           if (near) {
@@ -261,7 +310,7 @@ export async function openConfirmCleanSheet(report, siteName, onDone) {
         if (!p) return;
         const undo = busy(confirmBtn, 'Checking you are here…');
         try {
-          const fix = await getFix({ timeoutMs: 8000, goodEnoughM: 30 });
+          const fix = await getFixPrimed({ timeoutMs: 8000, goodEnoughM: 30 });
           const res = await D.confirmReport(report.id, fix);
           say(res.points_awarded_to_reporter
             ? `Confirmed. +${res.points_awarded_to_reporter} points to the person who reported it.`
@@ -279,8 +328,8 @@ export async function openConfirmCleanSheet(report, siteName, onDone) {
         const p = await ensureContributor();
         if (!p) return;
         let fix;
-        try { fix = await getFix({ timeoutMs: 8000, goodEnoughM: 30 }); }
-        catch (_e) { return say('Turn on location: clean-ups count only at the litter spot.'); }
+        try { fix = await getFixPrimed({ timeoutMs: 8000, goodEnoughM: 30 }); }
+        catch (e) { return explainLocation(e, 'Clean-ups count only at the litter spot.'); }
         if (report.lat != null && typeof window.distanceKm === 'function') {
           const m = window.distanceKm(fix, report) * 1000;
           if (m > 2000) return say(`You are ${(m / 1000).toFixed(1)} km away. Mark it cleaned when you are at the spot.`);

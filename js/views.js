@@ -7,7 +7,7 @@ import * as D from './data.js';
 import { AI_ENABLED, configured } from './config.js';
 import { summarise, label } from './passport.js';
 import {
-  COLORS, LITTER, GROUPS, state, setActiveSiteSlug, roleTopbarPill,
+  COLORS, LITTER, GROUPS, state, setActiveSiteSlug, roleTopbarPill, explainLocation, getFixPrimed,
   leafletMap, dot, sensitiveCellLayer, recordLabel, rankOpenLitter,
   ensureContributor, openSitePickerSheet, openConfirmCleanSheet, openExportSheet, attachInatOverlay,
 } from './views-shared.js';
@@ -23,7 +23,7 @@ async function checkInWhereYouAre(btn) {
   if (!contributor) return;
   const undo = btn ? busy(btn, 'Finding where you are…') : null;
   try {
-    const fix = await getFix({ timeoutMs: 8000, goodEnoughM: 30 });
+    const fix = await getFixPrimed({ timeoutMs: 8000, goodEnoughM: 30 });
     state.lastFix = fix;
     let near = await D.nearestSite(fix).catch(() => null);
     if (!near) {
@@ -33,7 +33,8 @@ async function checkInWhereYouAre(btn) {
     setActiveSiteSlug(near.slug);
     go('#/checkin/' + near.slug);
   } catch (e) {
-    say(/location/i.test(e.message) ? 'Turn on location to check in. Check-in only works where you are standing.' : friendlyError(e));
+    if (e?.isLocation) explainLocation(e, 'Check-in only works where you are standing.');
+    else say(friendlyError(e));
   } finally {
     if (undo) undo();
   }
@@ -393,7 +394,7 @@ export async function publicMap() {
     if (!m) return;
     const undo = quiet ? null : busy(meBtn, 'Finding you…');
     try {
-      const fix = await getFix({ timeoutMs: 8000, goodEnoughM: 20 });
+      const fix = await getFixPrimed({ timeoutMs: 8000, goodEnoughM: 20 });
       state.lastFix = fix;
       here = { lat: fix.lat, lng: fix.lng };
       meLayer.clearLayers();
@@ -647,11 +648,12 @@ export async function add() {
       const manualPin = false;
       let fix;
       try {
-        fix = await getFix({ timeoutMs: 8000, goodEnoughM: 25 });
+        fix = await getFixPrimed({ timeoutMs: 8000, goodEnoughM: 25 });
         state.lastFix = fix;
         gpsBadge.textContent = `GPS ±${Math.round(fix.accuracy)} m`;
-      } catch (_gpsErr) {
-        throw new Error('Turn on location to save. Records are placed where you are standing.');
+      } catch (gpsErr) {
+        undo();
+        return explainLocation(gpsErr, 'Records are placed where you are standing.');
       }
       // Rough GPS (indoors, laptops) still saves; the database marks it "casual" quality so researchers can filter it out.
       if (fix.accuracy > 150) {
@@ -787,10 +789,10 @@ export async function checkin(slug) {
     // Check presence before the photo, so nobody takes a picture only to be refused.
     let fix;
     try {
-      fix = await getFix({ timeoutMs: 8000 });
+      fix = await getFixPrimed({ timeoutMs: 8000 });
       state.lastFix = fix;
-    } catch (_e) {
-      say('Turn on location to check in. Check-in only works at the site itself.');
+    } catch (e) {
+      explainLocation(e, 'Check-in only works at the site itself.');
       return;
     }
     // Visitor spots show a rounded (about 1 km) centre to the public, so the database checks the exact one instead.
@@ -856,8 +858,8 @@ export async function checkout() {
     if (leftLitter === null) return say('Answer whether the pitch is clear of litter first.');
     // Location first, so nobody photographs a pitch they are not at.
     let fix;
-    try { fix = await getFix({ timeoutMs: 8000 }); }
-    catch (_e) { return say('Turn on location to check out. Check-out works only at your pitch.'); }
+    try { fix = await getFixPrimed({ timeoutMs: 8000 }); }
+    catch (e) { return explainLocation(e, 'Your Clean Exit works only at your pitch.'); }
     const photo = await takePhoto('Photograph the same view as your before photo');
     if (!photo) return;
     const undo = busy(btn, 'Checking rules…');
