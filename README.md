@@ -29,6 +29,12 @@ Live test build: https://parkar4308-cell.github.io/dhafra-watch/
    - Deploy `supabase/functions/suggest` and `supabase/functions/event-scout`.
    - Limits: 30 AI photo suggestions and 10 event link or flyer reads per person per day; event links only from an allowlist of organisers.
 
+## Animal re-ID service (optional, researchers only)
+
+- `supabase/reid/modal_app.py` runs MegaDescriptor-L-384 on Modal (CPU, scales to zero). Deploy with `python -m modal deploy supabase/reid/modal_app.py` after `modal secret create dhafra-reid REID_TOKEN=<random>`.
+- Supabase Edge Function secrets: `REID_SPACE_URL` = the Modal URL, `HF_TOKEN` = the same token (the service refuses calls without it).
+- Matches below 0.55 similarity are never shown (migration 0018). Model licence: CC BY-NC 4.0, research use.
+
 ## Fair points (database rules, migration 0017)
 
 - Records, check-ins, confirmations and clean-ups count only where you stand (server-side distance check).
