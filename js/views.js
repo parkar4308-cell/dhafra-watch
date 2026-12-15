@@ -756,7 +756,7 @@ export async function start(next = '#/') {
   };
   render(el('div', {},
     el('div', { class: 'pad stack' },
-      el('p', { class: 'sub', textContent: 'No email needed. Your name shows on your passport only.' }),
+      el('p', { class: 'sub', textContent: 'No email needed. Your nickname shows on your passport and on the weekly leaderboard (you can hide it in Passport).' }),
       el('label', { class: 'field' }, 'Your first name or a nickname', name),
       el('label', { class: 'check' }, consent,
         el('span', { textContent: 'I am 18 or older. I will photograph the ground, litter and animals, not people. My records are shared as open data (CC BY 4.0), with exact locations of sensitive animals hidden from the public.' }))),
