@@ -562,3 +562,8 @@ label.field textarea { min-height: 84px; resize: vertical; }
 
 /* Location help sheet */
 .steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; line-height: 1.4; }
+
+/* Hidden gems in Places to go */
+.place-gem { font-size: 12px; font-weight: 600; color: #7A4E0B; background: #F6E7C8; border-radius: 999px; padding: 2px 8px; }
+.place-locked .place-art-locked svg { filter: blur(6px) grayscale(.4); }
+.place-locked h3 { color: var(--ink); }

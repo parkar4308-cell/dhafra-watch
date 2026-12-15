@@ -3,6 +3,12 @@
 
 export const PLACE_KINDS = [['all', 'All'], ['camp', 'Camping'], ['trail', 'Hiking']];
 
+// Hidden gems: quieter spots that unlock once you earn points from Clean Exits, reports and events.
+export const GEM_UNLOCK_POINTS = 30;
+export function isLocked(p, points = 0) {
+  return !!p.gem && (points || 0) < GEM_UNLOCK_POINTS;
+}
+
 export function filterPlaces(list, { kind = 'all' } = {}) {
   return (list || []).filter(p => kind === 'all' || p.kind === kind);
 }

@@ -63,3 +63,11 @@ await ok('every help link is https and hotlines are numbers', () => {
 });
 
 console.log(`${n} passed`);
+
+// Hidden gems lock below the points threshold
+{
+  const { isLocked, GEM_UNLOCK_POINTS } = await import('../js/places.js');
+  const gem = { gem: true }, open = { gem: false };
+  if (!isLocked(gem, 0) || isLocked(gem, GEM_UNLOCK_POINTS) || isLocked(open, 0)) { console.error('FAIL gem lock'); process.exit(1); }
+  console.log('PASS gem lock');
+}

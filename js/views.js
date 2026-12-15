@@ -12,7 +12,7 @@ import {
   ensureContributor, openSitePickerSheet, openConfirmCleanSheet, openExportSheet, attachInatOverlay,
 } from './views-shared.js';
 import { fetchNearbyWaste, nearestByKind, WASTE_KINDS } from './nearby.js';
-import { PLACE_KINDS, filterPlaces, orderPlaces, directionsUrl as placeDirections, mapHash, placeFacts, terrainSvg, loadPlaces, distanceKm as placeKm } from './places.js';
+import { PLACE_KINDS, filterPlaces, orderPlaces, directionsUrl as placeDirections, mapHash, placeFacts, terrainSvg, loadPlaces, distanceKm as placeKm, isLocked, GEM_UNLOCK_POINTS } from './places.js';
 
 const go = hash => { location.hash = hash; };
 
@@ -73,7 +73,7 @@ async function silentGpsUpgrade(onUpgrade) {
 // ---------- 1. Home: Site-first dashboard (renders without GPS or sign-in) ----------
 
 // ---------- Places to go: swipeable camping and hiking row (Home) ----------
-function placesSection() {
+function placesSection(points = 0) {
   const chips = el('div', { class: 'chips chips-scroll', role: 'group', 'aria-label': 'Place type' });
   const row = el('ul', { class: 'place-row', 'aria-label': 'Places to go' });
   let kind = 'all';
@@ -82,6 +82,19 @@ function placesSection() {
     const here = state.lastFix ? { lat: state.lastFix.lat, lng: state.lastFix.lng } : null;
     const shown = orderPlaces(filterPlaces(places, { kind }), here);
     row.replaceChildren(...shown.map(p => {
+      if (isLocked(p, points)) {
+        const art = el('div', { class: 'place-art place-art-locked' });
+        art.innerHTML = terrainSvg(p.terrain);
+        return el('li', { class: 'place-card place-locked' },
+          art,
+          el('div', { class: 'place-body' },
+            el('div', { class: 'place-tags' }, el('span', { class: 'place-gem', textContent: 'Hidden gem' })),
+            el('h3', { textContent: 'Locked spot in ' + p.emirate }),
+            el('p', { class: 'sub', textContent: `Earn ${GEM_UNLOCK_POINTS} points to unlock it. You have ${points || 0}.` }),
+            el('p', { class: 'place-rules', textContent: 'Do a Clean Exit, report litter or join an event to earn points.' }),
+            el('div', { class: 'place-actions' },
+              el('a', { class: 'btn btn-outline btn-sm', href: '#/add', textContent: 'Earn points' }))));
+      }
       const dir = placeDirections(p);
       const art = el('div', { class: 'place-art' });
       art.innerHTML = terrainSvg(p.terrain);
@@ -90,6 +103,7 @@ function placesSection() {
         el('div', { class: 'place-body' },
           el('div', { class: 'place-tags' },
             el('span', { class: 'place-kind', textContent: p.kind === 'trail' ? 'Hiking' : 'Camping' }),
+            p.gem ? el('span', { class: 'place-gem', textContent: 'Hidden gem, unlocked' }) : null,
             p.status === 'check' ? el('span', { class: 'place-check', textContent: 'Check rules first' }) : null),
           el('h3', { textContent: p.name }),
           el('p', { class: 'sub', textContent: p.emirate + (here ? ` · ${Math.round(placeKm(here, p))} km away` : '') }),
@@ -114,7 +128,7 @@ function placesSection() {
   });
   return el('section', {},
     el('div', { class: 'section-hd' }, el('h2', { textContent: 'Places to go' })),
-    el('p', { class: 'sub', style: 'padding:0 16px', textContent: 'Camping spots and official trails. Closed, banned and dangerous places are left out. Leave every pitch as you found it.' }),
+    el('p', { class: 'sub', style: 'padding:0 16px', textContent: `Camping spots and official trails. Hidden gems unlock at ${GEM_UNLOCK_POINTS} points from Clean Exits and reports. Closed, banned and dangerous places are left out.` }),
     chips,
     row);
 }
@@ -226,7 +240,7 @@ export async function home() {
       })),
     el('span', { style: 'color:var(--sea);font-weight:500', textContent: '>' }));
 
-  render(el('div', {}, siteStrip, reqBanner, areaRanked.length ? cleanHereSection : null, el('a', { class: 'site-link', href: '#/site/' + activeSite.slug, textContent: cleanExits ? `${cleanExits} Clean Exit${cleanExits === 1 ? '' : 's'} at ${activeSite.name_en} this month. See everything logged >` : `Be the first Clean Exit at ${activeSite.name_en} this month. See what is logged >` }), placesSection(), helpBanner(), passportStrip));
+  render(el('div', {}, siteStrip, reqBanner, areaRanked.length ? cleanHereSection : null, el('a', { class: 'site-link', href: '#/site/' + activeSite.slug, textContent: cleanExits ? `${cleanExits} Clean Exit${cleanExits === 1 ? '' : 's'} at ${activeSite.name_en} this month. See everything logged >` : `Be the first Clean Exit at ${activeSite.name_en} this month. See what is logged >` }), placesSection(profile ? pass.points : 0), helpBanner(), passportStrip));
 
   silentGpsUpgrade(near => {
     if (near && location.hash === '#/') home();
