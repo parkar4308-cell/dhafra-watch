@@ -1,5 +1,10 @@
 # Hima (حمى): leave your camp clean, protect what lives there
 
+## Working core: video and live demo
+
+- **Demo video:** https://drive.google.com/file/d/1kQcKG03TtEa8uRZNg6kCiI1OKZRwr99N/view
+- **Live demo (open on your phone):** https://hima-dhafra.vercel.app
+
 A hima is the traditional Arabian commons that the people who use it guard together. Hima turns campers and beach visitors in Al Dhafra into that guard: they log litter and wildlife where they stand, prove they left their pitch clean, and give researchers data they can use.
 
 - **Live app:** https://hima-dhafra.vercel.app (backup: https://parkar4308-cell.github.io/hima/)
