@@ -367,10 +367,10 @@ export async function askAiSuggestion(photo, kindHint = 'unknown') {
       r.onerror = rej;
       r.readAsDataURL(photo.blob);
     });
-    // Never leave the camper waiting: give up after 12 s and let them pick manually.
+    // Never leave the camper waiting: give up after 15 s (a cold start takes about 12 s) and let them pick manually.
     const { data, error } = await Promise.race([
       supa.functions.invoke('suggest', { body: { image_b64: b64, photo_hash: photo.hash, kind_hint: kindHint } }),
-      new Promise(r => setTimeout(() => r({ data: null, error: new Error('timeout') }), 12000)),
+      new Promise(r => setTimeout(() => r({ data: null, error: new Error('timeout') }), 15000)),
     ]);
     if (error) return null;
     return data?.suggestion || null;

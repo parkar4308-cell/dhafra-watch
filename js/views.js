@@ -160,18 +160,19 @@ export async function home() {
     : '';
   const pinSvg = el('span', { innerHTML: '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/></svg>' });
 
-  const siteStrip = el('div', { class: 'site-strip' },
-    el('button', {
-      class: 'site-picker-btn',
-      onclick: () => openSitePickerSheet(() => home()),
-    },
-    el('span', { class: 'site-picker-name' }, pinSvg, el('span', { textContent: activeSite.name_en })),
-    el('span', { class: 'site-picker-change', textContent: 'Change site >' })),
-    el('p', { class: 'site-meta-line', textContent: `${distText}One site record: litter and wildlife` }),
-    el('div', { style: 'margin-top:12px' },
-      trip
-        ? el('a', { class: 'btn btn-primary', href: '#/add', textContent: `Add a record at ${activeSite.name_en}` })
-        : checkInHereButton()));
+  // Tester feedback (Dec 15, 2026): "confusing", "a tourist won't spend this much time".
+  // Home now says the problem in one line and offers one main action.
+  const campBtn = trip
+    ? el('a', { class: 'btn btn-outline hero-2nd', href: '#/checkout', textContent: 'Leaving? Do your Clean Exit' })
+    : checkInHereButton('Camping here? Check in');
+  campBtn.className = 'btn btn-outline hero-2nd';
+  const siteStrip = el('section', { class: 'hero' },
+    el('h1', { class: 'hero-title', textContent: 'Leave it clean. Protect what lives here.' }),
+    el('p', { class: 'hero-sub', textContent: 'Litter on Al Dhafra\'s beaches and dunes reaches turtles and birds. Snap it in 10 seconds so the worst spots get cleaned first.' }),
+    el('a', { class: 'btn btn-primary hero-main', href: '#/add', textContent: 'Report litter or wildlife' }),
+    campBtn,
+    el('button', { class: 'hero-site', onclick: () => openSitePickerSheet(() => home()) },
+      pinSvg, el('span', { textContent: `${distText}${activeSite.name_en}` }), el('span', { class: 'hero-site-change', textContent: 'Change' })));
 
   // 3-up live counts + shared monthly site total
   const stats = el('div', { class: 'stats' },
@@ -256,7 +257,7 @@ export async function home() {
       })),
     el('span', { style: 'color:var(--sea);font-weight:500', textContent: '>' }));
 
-  render(el('div', {}, siteStrip, stats, sharedTotal, cleanHereSection, reqBanner, siteFeedSection, placesSection(), helpBanner(), passportStrip));
+  render(el('div', {}, siteStrip, reqBanner, areaRanked.length ? cleanHereSection : null, el('a', { class: 'site-link', href: '#/site/' + activeSite.slug, textContent: `See everything logged at ${activeSite.name_en} (${cleanExits} Clean Exit${cleanExits === 1 ? '' : 's'} this month) >` }), placesSection(), helpBanner(), passportStrip));
 
   silentGpsUpgrade(near => {
     if (near && location.hash === '#/') home();
@@ -553,7 +554,7 @@ export async function add() {
   const viewfinder = el('button', { class: 'viewfinder', type: 'button' },
     el('span', { innerHTML: '<svg viewBox="0 0 24 24"><path d="M5 7h3l2-3h4l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></svg>' }),
     el('strong', { textContent: 'Open live camera' }),
-    el('span', { class: 'sub', style: 'color:#D6DACF', textContent: 'EXIF stripped · camera only' }));
+    el('span', { class: 'sub', style: 'color:#D6DACF', textContent: 'Your photo carries no hidden location data' }));
 
   const aiSlot = el('div', {
     class: 'sub',

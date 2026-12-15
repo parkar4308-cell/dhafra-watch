@@ -548,3 +548,14 @@ label.field textarea { min-height: 84px; resize: vertical; }
 .leader-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .leader-acts { font-size: 12px; }
 .leader-pts { color: var(--dune-ink); }
+
+/* Home hero: one message, one main action (tester feedback, Dec 15, 2026) */
+.hero { padding: 22px 16px 18px; display: flex; flex-direction: column; gap: 10px; border-bottom: 1px solid var(--rule); }
+.hero-title { margin: 0; font-family: var(--display); font-stretch: 85%; font-size: 30px; line-height: 1.08; color: var(--ink); }
+.hero-sub { margin: 0 0 4px; color: var(--muted); font-size: 15px; line-height: 1.45; max-width: 34ch; }
+.hero-main { min-height: 56px; font-size: 17px; }
+.hero-2nd { min-height: 48px; }
+.hero-site { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; margin-top: 2px; padding: 6px 0; border: 0; background: none; color: var(--muted); font: 500 14px var(--body); cursor: pointer; }
+.hero-site svg { width: 16px; height: 16px; fill: none; stroke: var(--sea); stroke-width: 2; }
+.hero-site-change { color: var(--sea); text-decoration: underline; text-underline-offset: 3px; }
+.site-link { display: block; padding: 12px 16px; color: var(--sea); font-size: 14px; text-decoration: none; border-bottom: 1px solid var(--rule); }
