@@ -21,10 +21,10 @@ Al Dhafra's beaches, dunes and islands are visited by thousands of campers, and 
 - **Log what you find.** Photograph litter or an animal. The record is placed where you stand: the database refuses records made away from the place they describe.
 - **Clean Exit.** Check in at a camp with a before photo, check out with an after photo and an honest answer (left clean or litter left). Rules check distance, time, GPS quality and that the photos differ. The answer is labelled self-reported.
 - **Map.** English labels, blurred public records, nearby bins and recycling from OpenStreetMap, and live research-grade wildlife from iNaturalist in the area you are looking at.
-- **Places to go.** 16 camping spots and 12 official hiking trails in the UAE. Closed, banned and dangerous places are left out; approximate locations are labelled.
+- **Places to go.** 98 places across all 7 emirates: 32 camping spots, 24 hiking trails and 42 nature spots, with sources (some with photos). Closed, banned and dangerous places are left out; approximate locations are labelled. 5 quieter "hidden gem" spots unlock once you earn points.
 - **Help research.** A live count of UAE wildlife photos on iNaturalist waiting for an ID (over 47,000), with links to identify them, UAE projects to join, night-sky counts (Globe at Night), and turtle and dugong emergency numbers.
 - **Events.** Environment events, a link or flyer import that fills in the details, and a list of UAE organisers to find more.
-- **Passport.** Points, streaks and badges for real actions, with daily limits.
+- **Passport.** Points, streaks and badges for real actions, with daily limits. Points unlock hidden-gem camping spots and count toward a weekly leaderboard (nicknames only), so leaving clean gets you somewhere better next trip.
 
 **For researchers**
 - Exact locations of sensitive species (the public only sees a blurred area), a review queue, priority lists, and a logged Darwin Core CSV export.
@@ -78,13 +78,55 @@ node tests/inat.test.mjs
 node tests/places.test.mjs
 ```
 
-## Status and known gaps (Dec 15, 2026)
+All 7 suites pass (checked Dec 17, 2026).
+
+## Testing with real people (Milestone 3, passed)
+
+Tested on Dec 15, 2026, by real people on their own phones.
+
+**Hands-on testers**
+- **2 students on early builds.**
+  - One got stuck in the camera. We added Back and Close buttons the same day (`js/camera.js`).
+  - The other said "no one will do it unless forced". We added the hidden-gem reward: points unlock quieter camping spots (`js/places.js`).
+- **Location failed on one of our iPhones.** The app now explains why location failed and shows the steps to fix it (`js/geo.js`, `js/views-shared.js`).
+- **Testers said the home screen was "confusing", and "a tourist won't spend this much time".** Home now states the problem in one line and offers one main action (`js/views.js`).
+
+**Feedback form:** 4 more people answered our feedback form. Average scores out of 5:
+
+| Question | Score |
+|---|---|
+| Checking in was easy | 4.5 |
+| Adding a record was easy | 4.25 |
+| I trust the map | 4.75 |
+| I understood the app in the first minute | 3.75 (weakest) |
+
+One tester wrote: "Nothing everything was crystal clear."
+
+**What we learned:** the first minute is the hardest part, so the next step is a clearer first screen.
+
+## Status and known gaps (Dec 17, 2026)
 
 - **Deployed and checked:**
   - The app on Vercel.
   - The database rules, verified with rolled-back tests.
   - The AI suggestion and event import functions.
   - Re-ID on Modal: a stored embedding was checked end to end.
-- **Testing with real people** is in progress for Milestone 3; results will be added here.
-- **Not yet tested on a physical phone:** camera focus, readability in outdoor sunlight, GPS lock time and offline sync after reconnecting.
+- **Tested on real phones:** testers' own phones on Dec 15 (see above).
+- **Not yet field-tested at a real camp:**
+  - readability in outdoor sunlight
+  - GPS lock time in the desert
+  - offline sync after reconnecting
 - **Events:** most UAE environment organisers publish no calendar feed, so events are added by pasting a link or flyer; the daily scan reads the few feeds that exist.
+- **Next:**
+  - a home-screen install that works offline in the desert, with no app store needed
+  - a clearer first screen
+  - a field test at a real camp
+  - a local Al Dhafra partner
+
+## License
+
+The code is open source under the [MIT License](LICENSE).
+- Public Hima data exports are CC BY 4.0, with sensitive species generalised.
+- OpenStreetMap data is ODbL.
+- iNaturalist observations and photos keep their own licences and credits.
+- The optional re-ID model (MegaDescriptor) is CC BY-NC 4.0, for research use.
